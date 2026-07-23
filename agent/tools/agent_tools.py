@@ -1,3 +1,19 @@
+"""
+Agent 工具包装模块。
+
+本模块的作用：将底层的 RAG 检索、天气查询、火车票查询、获取日期等独立函数，
+用 LangChain 的 @tool 装饰器包装起来，使得 Agent（智能体）可以像调用工具一样
+直接使用这些能力。
+
+为什么需要这一层包装？
+- LangChain 的 Agent 需要"工具"对象才能调用外部能力，普通 Python 函数无法直接被 Agent 识别。
+- @tool 装饰器会自动解析函数签名（参数、返回值、文档字符串），转换成 Agent 可用的 Schema。
+- 这样 Agent 在思考"我需要查天气吗？"时，可以直接调用 get_weather 这个工具。
+
+使用方式：
+    把本模块导出的函数（如 rag_summarize、get_current_date）加入 Agent 的 tools 列表即可。
+"""
+
 import datetime
 from langchain_core.tools import tool
 from rag.rag_service import RagSummarizeService
@@ -5,16 +21,55 @@ from agent.tools.Traffic_Tool import get_train_traffic
 from agent.tools.Weather_Tool import get_weather
 
 
+# 实例化 RAG 服务对象：这里在模块加载时就创建好一个实例，
+# 避免每次调用工具都重新初始化（重复加载 embedding 模型、连接向量库等操作很耗时）。
 rag = RagSummarizeService()
 
 
 @tool
 def rag_summarize(query: str) -> str:
-    """Retrieve supporting material from the vector store."""
+    """
+    调用 RAG 服务从向量知识库中检索相关资料并生成摘要回答。
+
+    什么是 RAG？
+    RAG（Retrieval-Augmented Generation，检索增强生成）的思路是：
+    先从用户自有知识库（本项目用的是向量数据库）中搜出和问题相关的文本段落，
+    再把这些段落连同用户问题一起交给大模型，让大模型基于"真实资料"来回答，
+    从而减少大模型的"幻觉"（瞎编内容）。
+
+    为什么要包装成工具？
+    Agent 在遇到"需要查询资料"的问题时，可以自主决定是否调用本工具，
+    而不是每次都硬编码走 RAG 流程。
+
+    参数:
+        query: 用户的问题字符串，例如"上海迪士尼有哪些必玩项目？"。
+               该字符串会被转换为向量后去知识库中做相似度检索。
+
+    返回:
+        str: 大模型根据检索到的相关资料整理出来的摘要回答。
+             如果知识库中没有相关内容，通常会返回"未找到相关资料"之类的提示。
+    """
+    # 直接调用底层 RAG 服务实例的 rag_summarize 方法
+    # 这里只做薄封装，不修改逻辑，让 Agent 工具层保持简单
     return rag.rag_summarize(query)
 
 
 @tool
 def get_current_date() -> str:
-    """Return the current date in YYYY-MM-DD format."""
+    """
+    获取当前系统日期，并以 "YYYY-MM-DD" 字符串格式返回。
+
+    为什么 Agent 需要这个工具？
+    大模型的知识有"截止日期"，它并不一定知道今天真实是几号。
+    例如用户问"明天北京到上海的高铁"，Agent 需要先知道"今天是几号"才能算出"明天是几号"，
+    这时就需要调用本工具获取真实的当前日期，而不是依赖模型自己猜测。
+
+    参数:
+        无。
+
+    返回:
+        str: 当前日期，格式为 "YYYY-MM-DD"，例如 "2026-07-24"。
+    """
+    # datetime.date.today() 返回的是 date 对象（例如 datetime.date(2026, 7, 24)）
+    # strftime("%Y-%m-%d") 把它格式化成人类友好的字符串，方便 Agent 后续处理（比如填到火车票查询参数里）
     return datetime.date.today().strftime("%Y-%m-%d")
