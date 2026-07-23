@@ -21,8 +21,13 @@ def system_prompt_inject(state: dict[str, Any], config: RunnableConfig | None = 
         content = getattr(latest_message, "content", str(latest_message))
         logger.debug(f"[log_before_model]{type(latest_message).__name__} | {str(content).strip()}")
 
-    prompt = load_system_prompts()
-    return [SystemMessage(content=prompt), *messages]
+    configurable = (config or {}).get("configurable", {})
+    memory_context = configurable.get("memory_context", "")
+    prompt_parts = [load_system_prompts()]
+    if memory_context:
+        prompt_parts.append(memory_context)
+
+    return [SystemMessage(content="\n\n".join(prompt_parts)), *messages]
 
 
 def wrap_agent_tool(tool: BaseTool) -> BaseTool:

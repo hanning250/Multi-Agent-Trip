@@ -13,12 +13,15 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from agent.react_agent import ReactAgent
+from memory.identity import resolve_conversation_identity
+from memory.service import MemoryService
 from utils.logger_handler import logger
 
 
 class ChatRequest(BaseModel):
     message: str = Field(..., min_length=1, description="用户输入的聊天内容")
-    session_id: str | None = Field(default=None, description="前端会话标识，当前版本仅透传")
+    session_id: str | None = Field(default=None, description="会话标识，用于恢复当前会话的短期记忆")
+    user_id: str | None = Field(default=None, description="用户标识，当前默认本地单用户，预留多用户隔离")
 
 
 class HealthResponse(BaseModel):
@@ -29,17 +32,60 @@ class HealthResponse(BaseModel):
 def get_agent() -> ReactAgent:
     return ReactAgent()
 
+
+@lru_cache(maxsize=1)
+def get_memory_service() -> MemoryService:
+    return MemoryService()
+
+
 def sse_event(event: str, data: dict[str, object]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
 def stream_agent_response(request: ChatRequest) -> Iterator[str]:
+    identity = resolve_conversation_identity(
+        session_id=request.session_id,
+        user_id=request.user_id,
+    )
+    memory_service = get_memory_service()
+    memory_context = memory_service.build_context(
+        user_id=identity.user_id,
+        query=request.message,
+    )
+    assistant_chunks: list[str] = []
+
     try:
-        yield sse_event("start", {"session_id": request.session_id})
-        for chunk in get_agent().execute_stream(request.message):
+        yield sse_event(
+            "start",
+            {
+                "session_id": identity.session_id,
+                "user_id": identity.user_id,
+            },
+        )
+        for chunk in get_agent().execute_stream(
+            request.message,
+            thread_id=identity.thread_id,
+            memory_context=memory_context,
+        ):
             if chunk:
+                assistant_chunks.append(chunk)
                 yield sse_event("token", {"content": chunk})
-        yield sse_event("done", {"session_id": request.session_id})
+
+        assistant_message = "".join(assistant_chunks).strip() or None
+        stored_records = memory_service.remember(
+            user_id=identity.user_id,
+            user_message=request.message,
+            assistant_message=assistant_message,
+        )
+
+        yield sse_event(
+            "done",
+            {
+                "session_id": identity.session_id,
+                "user_id": identity.user_id,
+                "stored_memory_count": len(stored_records),
+            },
+        )
     except Exception as exc:
         logger.error(f"[chat_stream]流式响应失败：{str(exc)}", exc_info=True)
         yield sse_event("error", {"message": "智能客服暂时不可用，请稍后重试"})
@@ -95,3 +141,31 @@ def chat_stream(request: ChatRequest) -> StreamingResponse:
             "X-Accel-Buffering": "no",
         },
     )
+
+
+class MemoryItemResponse(BaseModel):
+    id: str
+    user_id: str
+    type: str
+    scope: str
+    content: str
+    confidence: float
+    source: str
+    created_at: str
+    updated_at: str
+    expires_at: str | None = None
+
+
+class MemoryDeleteResponse(BaseModel):
+    deleted: bool
+
+
+@app.get("/api/memory", response_model=list[MemoryItemResponse])
+def list_memories(user_id: str, limit: int = 20) -> list[MemoryItemResponse]:
+    records = get_memory_service().store.list_memories(user_id=user_id, limit=limit)
+    return [MemoryItemResponse(**record.__dict__) for record in records]
+
+
+@app.delete("/api/memory/{memory_id}", response_model=MemoryDeleteResponse)
+def delete_memory(memory_id: str) -> MemoryDeleteResponse:
+    return MemoryDeleteResponse(deleted=get_memory_service().store.delete_memory(memory_id))

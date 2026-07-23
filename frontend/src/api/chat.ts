@@ -1,7 +1,7 @@
 export type StreamEvent =
-  | { event: 'start'; data: { session_id?: string | null } }
+  | { event: 'start'; data: { session_id?: string | null; user_id?: string | null } }
   | { event: 'token'; data: { content: string } }
-  | { event: 'done'; data: { session_id?: string | null } }
+  | { event: 'done'; data: { session_id?: string | null; user_id?: string | null } }
   | { event: 'error'; data: { message: string } };
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';
@@ -29,13 +29,18 @@ export async function streamChat(
   message: string,
   sessionId: string,
   onEvent: (event: StreamEvent) => void,
+  userId?: string,
 ): Promise<void> {
   const response = await fetch(`${API_BASE_URL}/api/chat/stream`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
     },
-    body: JSON.stringify({ message, session_id: sessionId }),
+    body: JSON.stringify({
+      message,
+      session_id: sessionId,
+      user_id: userId,
+    }),
   });
 
   if (!response.ok || !response.body) {

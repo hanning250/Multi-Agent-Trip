@@ -30,6 +30,8 @@ def _normalize_city(city: str, field_name: str) -> str:
     normalized_city = city.strip()
     if not normalized_city:
         raise ValueError(f"{field_name}不能为空")
+    if normalized_city.endswith("市"):
+        normalized_city = normalized_city[:-1]
     return normalized_city
 
 
@@ -84,13 +86,22 @@ def _request_train_ticket(
         data=payload,
         timeout=12,
     )
-    response.raise_for_status()
-    data = response.json()
+    try:
+        data = response.json()
+    except ValueError:
+        response.raise_for_status()
+        raise ValueError(f"接口返回非JSON内容，HTTP状态码={response.status_code}，内容前200字符：{response.text[:200]}")
 
     api_code = str(data.get("code", data.get("status", ""))).strip()
     message = str(data.get("msg") or data.get("message") or data.get("reason") or "").strip()
     has_payload = any(data.get(key) for key in ("data", "result", "list", "trains", "trainList"))
     is_success_message = any(keyword in message.lower() for keyword in ("success", "成功"))
+    is_no_data = any(keyword in message for keyword in ("查无数据", "无数据")) or api_code == "201"
+    is_station_error = any(keyword in message for keyword in ("站名不正确", "车站")) or api_code == "400"
+    if is_no_data:
+        return data
+    if is_station_error:
+        raise ValueError(f"站名错误：{message or '请检查城市名称是否正确，不要带"市"字'}")
     if api_code and api_code not in {"0", "1", "200", "0000", "success", "SUCCESS"} and not has_payload and not is_success_message:
         raise ValueError(f"接口返回异常，code={api_code}，message={message or '未知错误'}")
 
@@ -129,25 +140,57 @@ def _find_train_items(value: Any) -> list[dict[str, Any]]:
 
 
 def _looks_like_train_item(item: dict[str, Any]) -> bool:
-    train_no = _pick_first(item, ("trainNo", "train_no", "trainCode", "train_code", "checi", "车次"))
-    start_time = _pick_first(item, ("startTime", "start_time", "departTime", "depart_time", "出发时间"))
+    train_no = _pick_first(item, ("trainno", "trainNo", "train_no", "trainCode", "train_code", "checi", "车次"))
+    start_time = _pick_first(item, ("departuretime", "startTime", "start_time", "departTime", "depart_time", "出发时间"))
     return bool(train_no or start_time)
 
 
+def _format_seat_info(item: dict[str, Any]) -> tuple[str, str]:
+    seat_map = [
+        ("ze", "二等座"),
+        ("zy", "一等座"),
+        ("swz", "商务座"),
+        ("yz", "硬座"),
+        ("yw", "硬卧"),
+        ("rw", "软卧"),
+        ("wz", "无座"),
+        ("gr", "高软"),
+    ]
+    price_parts: list[str] = []
+    seat_parts: list[str] = []
+    for key, label in seat_map:
+        seat_info = item.get(key)
+        if isinstance(seat_info, dict):
+            price = seat_info.get("price")
+            num = seat_info.get("num")
+            if price and price != "--":
+                price_parts.append(f"{label}{price}")
+            if num and num not in ("--", "无"):
+                seat_parts.append(f"{label}{num}")
+    return ("；".join(price_parts), "；".join(seat_parts))
+
+
 def _format_train_item(item: dict[str, Any]) -> str:
-    train_no = _pick_first(item, ("trainNo", "train_no", "trainCode", "train_code", "checi", "车次")) or "未知车次"
-    from_station = _pick_first(item, ("fromStation", "from_station", "startStation", "start_station", "出发站"))
-    to_station = _pick_first(item, ("toStation", "to_station", "endStation", "end_station", "到达站"))
-    start_time = _pick_first(item, ("startTime", "start_time", "departTime", "depart_time", "出发时间")) or "未知出发时间"
-    arrive_time = _pick_first(item, ("arriveTime", "arrive_time", "arrivalTime", "arrival_time", "到达时间")) or "未知到达时间"
-    duration = _pick_first(item, ("duration", "lishi", "runTime", "runtime", "历时"))
+    train_no = _pick_first(item, ("trainno", "trainNo", "train_no", "trainCode", "train_code", "checi", "车次")) or "未知车次"
+    from_station = _pick_first(item, ("departstation", "fromStation", "from_station", "startStation", "start_station", "出发站"))
+    to_station = _pick_first(item, ("terminalstation", "toStation", "to_station", "endStation", "end_station", "到达站"))
+    start_time = _pick_first(item, ("departuretime", "startTime", "start_time", "departTime", "depart_time", "出发时间")) or "未知出发时间"
+    arrive_time = _pick_first(item, ("arrivaltime", "arriveTime", "arrive_time", "arrivalTime", "arrival_time", "到达时间")) or "未知到达时间"
+    duration = _pick_first(item, ("costtime", "duration", "lishi", "runTime", "runtime", "历时"))
     price = _pick_first(item, ("price", "minPrice", "lowestPrice", "ticketPrice", "票价"))
     seat = _pick_first(item, ("seat", "seatInfo", "tickets", "ticketInfo", "余票"))
+
+    if not price or not seat:
+        price_text_extra, seat_text_extra = _format_seat_info(item)
+        if not price:
+            price = price_text_extra
+        if not seat:
+            seat = seat_text_extra
 
     station_text = f"，{from_station}->{to_station}" if from_station and to_station else ""
     duration_text = f"，历时{duration}" if duration else ""
     price_text = f"，参考票价{price}" if price else ""
-    seat_text = f"，余票{seat}" if seat else ""
+    seat_text = f"，余票[{seat}]" if seat else ""
 
     return f"{train_no}{station_text}：{start_time}出发，{arrive_time}到达{duration_text}{price_text}{seat_text}"
 
@@ -165,8 +208,12 @@ def _format_train_ticket_report(
     transport_name: str,
     data: dict[str, Any],
 ) -> str:
+    message = str(data.get("msg") or data.get("message") or data.get("reason") or "").strip()
+    is_no_data = any(keyword in message for keyword in ("查无数据", "无数据")) or str(data.get("code", "")) == "201"
     train_items = _find_train_items(data)
     if not train_items:
+        if is_no_data:
+            return f"{departure_date}{start_city}到{end_city}的{transport_name}暂无直达车次数据，建议尝试其他日期或交通方式"
         return f"{departure_date}{start_city}到{end_city}的{transport_name}查询结果：{_format_raw_data(data)}"
 
     formatted_items = [_format_train_item(item) for item in train_items[:8]]

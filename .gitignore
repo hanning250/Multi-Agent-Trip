@@ -52,6 +52,7 @@ logs/
 chroma_db/
 vector_store/
 *.sqlite
+*.sqlite3
 *.db
 
 # Optional: if you later generate temp reports locally
