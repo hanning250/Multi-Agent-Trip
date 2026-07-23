@@ -1,12 +1,20 @@
 import { MessageBubble } from './MessageBubble';
-import type { ChatMessage } from '../types';
+import type { ChatMessage, ChatStatus } from '../types';
 
 type ChatWindowProps = {
   messages: ChatMessage[];
-  isStreaming: boolean;
+  status: ChatStatus;
 };
 
-export function ChatWindow({ messages, isStreaming }: ChatWindowProps) {
+const getStatusText = (status: ChatStatus) => {
+  if (status === 'connecting') return '正在连接旅行规划引擎';
+  if (status === 'streaming') return '正在为您规划旅行方案';
+  return '';
+};
+
+export function ChatWindow({ messages, status }: ChatWindowProps) {
+  const thinkingText = getStatusText(status);
+
   return (
     <section className="chat-window" aria-live="polite">
       {messages.length === 0 ? (
@@ -20,12 +28,12 @@ export function ChatWindow({ messages, isStreaming }: ChatWindowProps) {
         messages.map((message) => <MessageBubble key={message.id} message={message} />)
       )}
 
-      {isStreaming && (
+      {thinkingText && (
         <div className="thinking">
           <i />
           <i />
           <i />
-          <span>正在为您规划旅行方案</span>
+          <span>{thinkingText}</span>
         </div>
       )}
     </section>

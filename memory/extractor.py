@@ -4,7 +4,7 @@ import re
 from memory.policy import compact_candidates, normalize_text
 from memory.types import MemoryCandidate
 
-_SENTENCE_SPLIT_RE = re.compile(r"[。！？!?；;\n]+")
+_SENTENCE_SPLIT_RE = re.compile(r"[。！？!?；;，,\n]+")
 
 _DISLIKE_MARKERS = ("不喜欢", "不要", "别", "讨厌", "避免", "不想")
 _PREFERENCE_MARKERS = ("更喜欢", "喜欢", "偏好", "希望", "想要", "倾向")
@@ -45,7 +45,18 @@ def _to_user_facing_sentence(sentence: str) -> str:
 
 
 def _classify_sentence(sentence: str) -> MemoryCandidate | None:
-    if len(sentence) < 6 or _looks_like_question(sentence):
+    if _looks_like_question(sentence):
+        return None
+
+    memory_markers = (
+        *_DISLIKE_MARKERS,
+        *_PREFERENCE_MARKERS,
+        *_CONSTRAINT_MARKERS,
+        *_PROFILE_MARKERS,
+        *_HISTORY_MARKERS,
+    )
+    has_memory_marker = any(marker in sentence for marker in memory_markers)
+    if len(sentence) < 4 or (len(sentence) < 6 and not has_memory_marker):
         return None
 
     content = _to_user_facing_sentence(sentence)

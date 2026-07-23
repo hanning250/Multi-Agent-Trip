@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from memory.context_builder import format_memory_context
 from memory.extractor import extract_memory_candidates
+from memory.retriever import MemoryRetriever
 from memory.store import SQLiteMemoryStore
 from memory.types import MemoryRecord
 
@@ -9,9 +10,10 @@ from memory.types import MemoryRecord
 class MemoryService:
     def __init__(self, store: SQLiteMemoryStore | None = None):
         self.store = store or SQLiteMemoryStore()
+        self.retriever = MemoryRetriever(self.store)
 
     def build_context(self, user_id: str, query: str, limit: int = 5) -> str:
-        records = self.store.search_memories(user_id=user_id, query_text=query, limit=limit)
+        records = self.retriever.retrieve(user_id=user_id, query=query, limit=limit)
         return format_memory_context(records)
 
     def remember(

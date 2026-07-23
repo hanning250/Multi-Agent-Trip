@@ -1,7 +1,14 @@
 export type StreamEvent =
   | { event: 'start'; data: { session_id?: string | null; user_id?: string | null } }
   | { event: 'token'; data: { content: string } }
-  | { event: 'done'; data: { session_id?: string | null; user_id?: string | null } }
+  | {
+      event: 'done';
+      data: {
+        session_id?: string | null;
+        user_id?: string | null;
+        stored_memory_count?: number;
+      };
+    }
   | { event: 'error'; data: { message: string } };
 
 const API_BASE_URL = import.meta.env.VITE_API_BASE_URL ?? '';

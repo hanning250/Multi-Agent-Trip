@@ -1,16 +1,57 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { streamChat } from './api/chat';
+import {
+  deleteConversation,
+  getConversation,
+  listConversations,
+  type ConversationSummary,
+} from './api/conversation';
 import { ChatInput } from './components/ChatInput';
 import { ChatWindow } from './components/ChatWindow';
-import type { ChatMessage } from './types';
+import { ConversationSidebar } from './components/ConversationSidebar';
+import type { ChatMessage, ChatStatus } from './types';
 
-const createId = () => crypto.randomUUID();
+const SESSION_STORAGE_KEY = 'travel-agent-session-id';
+const USER_ID = 'local-user';
+const createMessageId = () => crypto.randomUUID();
+const createSessionId = () => `session-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
+
+const getStoredSessionId = () => {
+  const storedSessionId = localStorage.getItem(SESSION_STORAGE_KEY);
+  if (storedSessionId) return storedSessionId;
+
+  const nextSessionId = createSessionId();
+  localStorage.setItem(SESSION_STORAGE_KEY, nextSessionId);
+  return nextSessionId;
+};
 
 export default function App() {
   const [messages, setMessages] = useState<ChatMessage[]>([]);
-  const [isStreaming, setIsStreaming] = useState(false);
+  const [chatStatus, setChatStatus] = useState<ChatStatus>('idle');
   const [error, setError] = useState<string | null>(null);
-  const sessionId = useMemo(() => createId(), []);
+  const [memoryNotice, setMemoryNotice] = useState<string | null>(null);
+  const [sessionId, setSessionId] = useState(getStoredSessionId);
+  const [conversations, setConversations] = useState<ConversationSummary[]>([]);
+  const [isLoadingConversations, setIsLoadingConversations] = useState(false);
+
+  const isBusy = chatStatus === 'connecting' || chatStatus === 'streaming';
+
+  const refreshConversations = async () => {
+    setIsLoadingConversations(true);
+    try {
+      const nextConversations = await listConversations(USER_ID);
+      setConversations(nextConversations);
+    } catch (exc) {
+      const message = exc instanceof Error ? exc.message : '获取历史会话失败';
+      setError(message);
+    } finally {
+      setIsLoadingConversations(false);
+    }
+  };
+
+  useEffect(() => {
+    void refreshConversations();
+  }, []);
 
   const appendAssistantContent = (messageId: string, content: string) => {
     setMessages((current) =>
@@ -22,44 +63,126 @@ export default function App() {
     );
   };
 
+  const startNewSession = () => {
+    const nextSessionId = createSessionId();
+    localStorage.setItem(SESSION_STORAGE_KEY, nextSessionId);
+    setSessionId(nextSessionId);
+    setMessages([]);
+    setError(null);
+    setMemoryNotice(null);
+    setChatStatus('idle');
+  };
+
+  const selectConversation = async (nextSessionId: string) => {
+    if (isBusy) return;
+
+    try {
+      const conversation = await getConversation(nextSessionId, USER_ID);
+      localStorage.setItem(SESSION_STORAGE_KEY, conversation.session_id);
+      setSessionId(conversation.session_id);
+      setMessages(
+        conversation.messages.map((message) => ({
+          id: message.id,
+          role: message.role,
+          content: message.content,
+        })),
+      );
+      setError(null);
+      setMemoryNotice(null);
+      setChatStatus('idle');
+    } catch (exc) {
+      const message = exc instanceof Error ? exc.message : '恢复历史会话失败';
+      setError(message);
+    }
+  };
+
+  const removeConversation = async (targetSessionId: string) => {
+    if (isBusy) return;
+
+    try {
+      const deleted = await deleteConversation(targetSessionId, USER_ID);
+      if (deleted) {
+        setConversations((current) =>
+          current.filter((conversation) => conversation.session_id !== targetSessionId),
+        );
+
+        if (targetSessionId === sessionId) {
+          startNewSession();
+        }
+      }
+    } catch (exc) {
+      const message = exc instanceof Error ? exc.message : '删除历史会话失败';
+      setError(message);
+    }
+  };
+
   const handleSubmit = async (content: string) => {
     const userMessage: ChatMessage = {
-      id: createId(),
+      id: createMessageId(),
       role: 'user',
       content,
     };
     const assistantMessage: ChatMessage = {
-      id: createId(),
+      id: createMessageId(),
       role: 'assistant',
       content: '',
     };
 
     setError(null);
-    setIsStreaming(true);
+    setMemoryNotice(null);
+    setChatStatus('connecting');
     setMessages((current) => [...current, userMessage, assistantMessage]);
 
     try {
-      await streamChat(content, sessionId, (event) => {
-        if (event.event === 'token') {
-          appendAssistantContent(assistantMessage.id, event.data.content);
-        }
+      await streamChat(
+        content,
+        sessionId,
+        (event) => {
+          if (event.event === 'start') {
+            setChatStatus('streaming');
+          }
 
-        if (event.event === 'error') {
-          setError(event.data.message);
-          appendAssistantContent(assistantMessage.id, event.data.message);
-        }
-      });
+          if (event.event === 'token') {
+            setChatStatus('streaming');
+            appendAssistantContent(assistantMessage.id, event.data.content);
+          }
+
+          if (event.event === 'done') {
+            const storedCount = event.data.stored_memory_count ?? 0;
+            if (storedCount > 0) {
+              setMemoryNotice(`已更新 ${storedCount} 条长期记忆`);
+            }
+            void refreshConversations();
+          }
+
+          if (event.event === 'error') {
+            setChatStatus('error');
+            setError(event.data.message);
+            appendAssistantContent(assistantMessage.id, event.data.message);
+          }
+        },
+        USER_ID,
+      );
     } catch (exc) {
       const message = exc instanceof Error ? exc.message : '请求失败';
+      setChatStatus('error');
       setError(message);
       appendAssistantContent(assistantMessage.id, `\n${message}`);
     } finally {
-      setIsStreaming(false);
+      setChatStatus((current) => (current === 'error' ? 'error' : 'idle'));
     }
   };
 
   return (
-    <main className="shell">
+    <main className="shell shell--with-sidebar">
+      <ConversationSidebar
+        activeSessionId={sessionId}
+        conversations={conversations}
+        isLoading={isLoadingConversations}
+        onDelete={removeConversation}
+        onRefresh={() => void refreshConversations()}
+        onSelect={selectConversation}
+      />
       <section className="hero-panel">
         <p className="eyebrow">LangGraph · RAG · FastAPI</p>
         <h1>畅游中国</h1>
@@ -84,14 +207,23 @@ export default function App() {
               <h2>旅游规划顾问</h2>
             </div>
           </div>
-          <code>{sessionId.slice(0, 8)}</code>
+          <div className="header-actions">
+            <div className="session-chip">
+              <span>SESSION</span>
+              <code>{sessionId.slice(0, 8)}</code>
+            </div>
+            <button type="button" className="ghost-button" disabled={isBusy} onClick={startNewSession}>
+              新建会话
+            </button>
+          </div>
         </header>
 
-        <ChatWindow messages={messages} isStreaming={isStreaming} />
+        <ChatWindow messages={messages} status={chatStatus} />
 
+        {memoryNotice && <div className="memory-notice">{memoryNotice}</div>}
         {error && <div className="error-banner">{error}</div>}
 
-        <ChatInput disabled={isStreaming} onSubmit={handleSubmit} />
+        <ChatInput disabled={isBusy} onSubmit={handleSubmit} />
       </section>
     </main>
   );

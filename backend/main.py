@@ -6,13 +6,14 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from agent.react_agent import ReactAgent
+from conversation.service import ConversationService
 from memory.identity import resolve_conversation_identity
 from memory.service import MemoryService
 from utils.logger_handler import logger
@@ -36,6 +37,11 @@ def get_agent() -> ReactAgent:
 @lru_cache(maxsize=1)
 def get_memory_service() -> MemoryService:
     return MemoryService()
+
+
+@lru_cache(maxsize=1)
+def get_conversation_service() -> ConversationService:
+    return ConversationService()
 
 
 def sse_event(event: str, data: dict[str, object]) -> str:
@@ -72,6 +78,12 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
                 yield sse_event("token", {"content": chunk})
 
         assistant_message = "".join(assistant_chunks).strip() or None
+        get_conversation_service().append_turn(
+            user_id=identity.user_id,
+            session_id=identity.session_id,
+            user_message=request.message,
+            assistant_message=assistant_message,
+        )
         stored_records = memory_service.remember(
             user_id=identity.user_id,
             user_message=request.message,
@@ -143,6 +155,70 @@ def chat_stream(request: ChatRequest) -> StreamingResponse:
     )
 
 
+class ConversationMessageResponse(BaseModel):
+    id: str
+    role: str
+    content: str
+    created_at: str
+
+
+class ConversationSummaryResponse(BaseModel):
+    session_id: str
+    user_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    message_count: int
+
+
+class ConversationDetailResponse(BaseModel):
+    session_id: str
+    user_id: str
+    title: str
+    created_at: str
+    updated_at: str
+    messages: list[ConversationMessageResponse]
+
+
+class ConversationDeleteResponse(BaseModel):
+    deleted: bool
+
+
+@app.get("/api/conversations", response_model=list[ConversationSummaryResponse])
+def list_conversations(user_id: str) -> list[ConversationSummaryResponse]:
+    records = get_conversation_service().list_conversations(user_id=user_id)
+    return [ConversationSummaryResponse(**record.__dict__) for record in records]
+
+
+@app.get("/api/conversations/{session_id}", response_model=ConversationDetailResponse)
+def get_conversation(session_id: str, user_id: str) -> ConversationDetailResponse:
+    record = get_conversation_service().get_conversation(
+        user_id=user_id,
+        session_id=session_id,
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="会话不存在")
+
+    return ConversationDetailResponse(
+        session_id=record.session_id,
+        user_id=record.user_id,
+        title=record.title,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+        messages=[ConversationMessageResponse(**message.__dict__) for message in record.messages],
+    )
+
+
+@app.delete("/api/conversations/{session_id}", response_model=ConversationDeleteResponse)
+def delete_conversation(session_id: str, user_id: str) -> ConversationDeleteResponse:
+    return ConversationDeleteResponse(
+        deleted=get_conversation_service().delete_conversation(
+            user_id=user_id,
+            session_id=session_id,
+        )
+    )
+
+
 class MemoryItemResponse(BaseModel):
     id: str
     user_id: str
@@ -160,6 +236,10 @@ class MemoryDeleteResponse(BaseModel):
     deleted: bool
 
 
+class MemoryClearResponse(BaseModel):
+    deleted_count: int
+
+
 @app.get("/api/memory", response_model=list[MemoryItemResponse])
 def list_memories(user_id: str, limit: int = 20) -> list[MemoryItemResponse]:
     records = get_memory_service().store.list_memories(user_id=user_id, limit=limit)
@@ -169,3 +249,8 @@ def list_memories(user_id: str, limit: int = 20) -> list[MemoryItemResponse]:
 @app.delete("/api/memory/{memory_id}", response_model=MemoryDeleteResponse)
 def delete_memory(memory_id: str) -> MemoryDeleteResponse:
     return MemoryDeleteResponse(deleted=get_memory_service().store.delete_memory(memory_id))
+
+
+@app.delete("/api/memory", response_model=MemoryClearResponse)
+def clear_memories(user_id: str) -> MemoryClearResponse:
+    return MemoryClearResponse(deleted_count=get_memory_service().store.clear_user_memories(user_id))

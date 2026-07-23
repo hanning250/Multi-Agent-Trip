@@ -51,6 +51,7 @@ logs/
 # =========================
 chroma_db/
 vector_store/
+data/conversations/
 *.sqlite
 *.sqlite3
 *.db
