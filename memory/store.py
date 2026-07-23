@@ -20,6 +20,7 @@
 
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import datetime, timezone
 from difflib import SequenceMatcher
@@ -27,7 +28,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
-from memory.policy import normalize_text
+from memory.policy import build_memory_key, normalize_text
 from memory.types import MemoryCandidate, MemoryRecord
 from utils.path_tool import get_abs_path
 
@@ -35,6 +36,25 @@ from utils.path_tool import get_abs_path
 DEFAULT_MEMORY_DB_PATH = get_abs_path("data/user_memory.sqlite3")
 # 统一的 UTC 时间字符串格式：年-月-日 T 时:分:秒 Z（Z 表示 UTC 时区）
 _UTC_FORMAT = "%Y-%m-%dT%H:%M:%SZ"
+_SCOPE_PRIORITY = {"trip": 4, "city": 3, "travel": 2, "global": 1}
+_TYPE_PRIORITY = {"constraint": 5, "dislike": 4, "preference": 3, "profile": 2, "episodic": 1, "trip_history": 1}
+_LIFECYCLE_PRIORITY = {"single_trip": 3, "temporary": 2, "long_term": 1}
+
+
+def _encode_metadata(metadata: dict[str, Any] | None) -> str:
+    """把治理元数据编码成稳定 JSON 文本。"""
+    return json.dumps(metadata or {}, ensure_ascii=False, sort_keys=True)
+
+
+def _decode_metadata(value: str | None) -> dict[str, Any]:
+    """从 SQLite 文本字段恢复治理元数据；脏数据按空字典处理。"""
+    if not value:
+        return {}
+    try:
+        decoded = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    return decoded if isinstance(decoded, dict) else {}
 
 
 def _utc_now() -> str:
@@ -91,6 +111,17 @@ class SQLiteMemoryStore:
         connection.execute("PRAGMA journal_mode = WAL;")
         return connection
 
+    def _ensure_optional_column(
+        self,
+        connection: sqlite3.Connection,
+        existing_columns: set[str],
+        column_name: str,
+        column_definition: str,
+    ) -> None:
+        """为老数据库补充新增列，保持升级过程幂等。"""
+        if column_name not in existing_columns:
+            connection.execute(f"ALTER TABLE memories ADD COLUMN {column_name} {column_definition}")
+
     def _ensure_schema(self) -> None:
         """确保数据库表和索引已经存在（不存在就创建）。
 
@@ -112,12 +143,27 @@ class SQLiteMemoryStore:
                     content TEXT NOT NULL,           -- 记忆内容（已归一化后的自然语言）
                     confidence REAL NOT NULL,        -- 置信度，0.0~1.0，越高越可信
                     source TEXT NOT NULL,            -- 来源，目前固定为 "conversation"
+                    memory_key TEXT,                  -- 稳定记忆键，用于治理、去重和编辑定位
+                    status TEXT NOT NULL DEFAULT 'active', -- active 参与检索；paused 暂停使用；archived 归档
+                    lifecycle TEXT NOT NULL DEFAULT 'long_term', -- long_term/temporary/single_trip
+                    last_used_at TEXT,                -- 最近一次被注入上下文的时间
+                    write_policy TEXT NOT NULL DEFAULT 'auto', -- auto 自动使用；confirm 待用户确认
+                    metadata TEXT NOT NULL DEFAULT '{}', -- JSON 格式治理元数据
                     created_at TEXT NOT NULL,        -- 创建时间（UTC 格式字符串）
                     updated_at TEXT NOT NULL,        -- 最近更新时间（UTC 格式字符串）
                     expires_at TEXT                  -- 过期时间（UTC 字符串），NULL 表示永不过期
                 )
                 """
             )
+            existing_columns = {
+                row["name"] for row in connection.execute("PRAGMA table_info(memories)").fetchall()
+            }
+            self._ensure_optional_column(connection, existing_columns, "memory_key", "TEXT")
+            self._ensure_optional_column(connection, existing_columns, "status", "TEXT NOT NULL DEFAULT 'active'")
+            self._ensure_optional_column(connection, existing_columns, "lifecycle", "TEXT NOT NULL DEFAULT 'long_term'")
+            self._ensure_optional_column(connection, existing_columns, "last_used_at", "TEXT")
+            self._ensure_optional_column(connection, existing_columns, "write_policy", "TEXT NOT NULL DEFAULT 'auto'")
+            self._ensure_optional_column(connection, existing_columns, "metadata", "TEXT NOT NULL DEFAULT '{}'")
             # 索引 1：list_memories 时按用户过滤并按时间倒序
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_user_updated ON memories(user_id, updated_at DESC)"
@@ -125,6 +171,9 @@ class SQLiteMemoryStore:
             # 索引 2：upsert 时按 (user, type, scope) 快速定位候选
             connection.execute(
                 "CREATE INDEX IF NOT EXISTS idx_memories_user_type_scope ON memories(user_id, type, scope)"
+            )
+            connection.execute(
+                "CREATE INDEX IF NOT EXISTS idx_memories_user_status ON memories(user_id, status, updated_at DESC)"
             )
 
     def _row_to_record(self, row: sqlite3.Row) -> MemoryRecord:
@@ -144,6 +193,12 @@ class SQLiteMemoryStore:
             created_at=row["created_at"],
             updated_at=row["updated_at"],
             expires_at=row["expires_at"],
+            memory_key=row["memory_key"],
+            status=row["status"],
+            lifecycle=row["lifecycle"],
+            last_used_at=row["last_used_at"],
+            write_policy=row["write_policy"],
+            metadata=_decode_metadata(row["metadata"]),
         )
 
     def _find_exact_record(
@@ -194,6 +249,7 @@ class SQLiteMemoryStore:
         :return: 最终落库/更新的 :class:`MemoryRecord`（包含 id 与时间戳）。
         """
         normalized_content = normalize_text(candidate.content)
+        memory_key = candidate.memory_key or build_memory_key(candidate)
         now = _utc_now()
 
         with self._connect() as connection:
@@ -207,7 +263,8 @@ class SQLiteMemoryStore:
                 connection.execute(
                     """
                     UPDATE memories
-                    SET confidence = ?, source = ?, updated_at = ?, expires_at = ?
+                    SET confidence = ?, source = ?, updated_at = ?, expires_at = ?,
+                        memory_key = ?, status = ?, lifecycle = ?, write_policy = ?, metadata = ?
                     WHERE id = ?
                     """,
                     (
@@ -215,6 +272,11 @@ class SQLiteMemoryStore:
                         candidate.source,
                         now,
                         expires_at,
+                        memory_key,
+                        candidate.status,
+                        candidate.lifecycle,
+                        candidate.write_policy,
+                        _encode_metadata(candidate.metadata),
                         existing.id,
                     ),
                 )
@@ -230,6 +292,12 @@ class SQLiteMemoryStore:
                     created_at=existing.created_at,
                     updated_at=now,
                     expires_at=expires_at,
+                    memory_key=memory_key,
+                    status=candidate.status,
+                    lifecycle=candidate.lifecycle,
+                    last_used_at=existing.last_used_at,
+                    write_policy=candidate.write_policy,
+                    metadata=candidate.metadata,
                 )
 
             # ---------- 未命中：执行 INSERT ----------
@@ -244,13 +312,20 @@ class SQLiteMemoryStore:
                 created_at=now,
                 updated_at=now,
                 expires_at=candidate.expires_at,
+                memory_key=memory_key,
+                status=candidate.status,
+                lifecycle=candidate.lifecycle,
+                last_used_at=None,
+                write_policy=candidate.write_policy,
+                metadata=candidate.metadata,
             )
             connection.execute(
                 """
                 INSERT INTO memories (
                     id, user_id, type, scope, content,
-                    confidence, source, created_at, updated_at, expires_at
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    confidence, source, memory_key, status, lifecycle, last_used_at, write_policy, metadata,
+                    created_at, updated_at, expires_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     record.id,
@@ -260,6 +335,12 @@ class SQLiteMemoryStore:
                     record.content,
                     record.confidence,
                     record.source,
+                    record.memory_key,
+                    record.status,
+                    record.lifecycle,
+                    record.last_used_at,
+                    record.write_policy,
+                    _encode_metadata(record.metadata),
                     record.created_at,
                     record.updated_at,
                     record.expires_at,
@@ -286,9 +367,9 @@ class SQLiteMemoryStore:
         query = "SELECT * FROM memories WHERE user_id = ?"
         params: list[Any] = [user_id]
 
-        # active_only=True 时追加「未过期」过滤条件
+        # active_only=True 时追加「未过期 + active 状态」过滤条件
         if active_only:
-            query += " AND (expires_at IS NULL OR expires_at > ?)"
+            query += " AND status = 'active' AND (expires_at IS NULL OR expires_at > ?)"
             params.append(now)
 
         query += " ORDER BY updated_at DESC"
@@ -345,7 +426,7 @@ class SQLiteMemoryStore:
             return []
 
         now = datetime.now(timezone.utc)
-        scored_records: list[tuple[float, MemoryRecord]] = []
+        scored_records: list[tuple[float, int, int, int, MemoryRecord]] = []
 
         for record in records:
             # 维度 1：文本相似度（0.0~1.0）。注意 lower() 大小写不敏感比较
@@ -358,12 +439,88 @@ class SQLiteMemoryStore:
             confidence_score = min(max(record.confidence, 0.0), 1.0)
             # 综合加权求和
             score = (0.55 * content_ratio) + (0.25 * confidence_score) + (0.20 * recency_score)
-            scored_records.append((score, record))
+            type_priority = _TYPE_PRIORITY.get(record.type, 0)
+            scope_priority = _SCOPE_PRIORITY.get(record.scope, 0)
+            lifecycle_priority = _LIFECYCLE_PRIORITY.get(record.lifecycle, 0)
+            scored_records.append((score, type_priority, scope_priority, lifecycle_priority, record))
 
-        # 主排序键：score 降序；次排序键：updated_at 降序（分数相当时新的优先）
-        scored_records.sort(key=lambda item: (item[0], item[1].updated_at), reverse=True)
+        # 主排序键：score 降序；再按类型/作用域/生命周期治理优先级；最后按 updated_at 新的优先
+        scored_records.sort(key=lambda item: (item[0], item[1], item[2], item[3], item[4].updated_at), reverse=True)
         # 取前 limit 条，并解包扔掉分数
-        return [record for _, record in scored_records[:limit]]
+        return [record for _, _, _, _, record in scored_records[:limit]]
+
+    def mark_memories_used(self, memory_ids: list[str]) -> None:
+        """标记记忆最近一次被用于上下文注入的时间。"""
+        if not memory_ids:
+            return
+
+        now = _utc_now()
+        placeholders = ",".join("?" for _ in memory_ids)
+        with self._connect() as connection:
+            connection.execute(
+                f"UPDATE memories SET last_used_at = ? WHERE id IN ({placeholders})",
+                [now, *memory_ids],
+            )
+
+    def update_memory(
+        self,
+        memory_id: str,
+        *,
+        content: str | None = None,
+        confidence: float | None = None,
+        status: str | None = None,
+        lifecycle: str | None = None,
+        expires_at: str | None = None,
+        metadata: dict[str, Any] | None = None,
+    ) -> MemoryRecord | None:
+        """编辑单条记忆的可治理字段。"""
+        updates: list[str] = []
+        params: list[Any] = []
+        now = _utc_now()
+
+        with self._connect() as connection:
+            existing_row = connection.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
+            if existing_row is None:
+                return None
+            existing_record = self._row_to_record(existing_row)
+
+            if content is not None:
+                normalized_content = normalize_text(content)
+                updates.append("content = ?")
+                params.append(normalized_content)
+                updates.append("memory_key = ?")
+                params.append(
+                    "|".join((existing_record.type, existing_record.scope, normalized_content.lower()))
+                )
+            if confidence is not None:
+                updates.append("confidence = ?")
+                params.append(min(max(confidence, 0.0), 1.0))
+            if status is not None:
+                updates.append("status = ?")
+                params.append(status)
+            if lifecycle is not None:
+                updates.append("lifecycle = ?")
+                params.append(lifecycle)
+            if expires_at is not None:
+                updates.append("expires_at = ?")
+                params.append(expires_at or None)
+            if metadata is not None:
+                updates.append("metadata = ?")
+                params.append(_encode_metadata(metadata))
+
+            if not updates:
+                return existing_record
+
+            updates.append("updated_at = ?")
+            params.append(now)
+            params.append(memory_id)
+
+            connection.execute(
+                f"UPDATE memories SET {', '.join(updates)} WHERE id = ?",
+                params,
+            )
+            row = connection.execute("SELECT * FROM memories WHERE id = ?", (memory_id,)).fetchone()
+        return self._row_to_record(row) if row else None
 
     def delete_memory(self, memory_id: str) -> bool:
         """按记忆 id 删除单条记录。

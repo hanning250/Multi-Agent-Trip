@@ -193,7 +193,7 @@ def _classify_sentence(sentence: str) -> MemoryCandidate | None:
     # 4. 旅行历史类（scope = trip，具有时效性）
     if any(marker in sentence for marker in _HISTORY_MARKERS):
         return MemoryCandidate(
-            type="trip_history",
+            type="episodic",
             scope="trip",
             content=content,
             confidence=0.78,

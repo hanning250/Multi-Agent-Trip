@@ -19,11 +19,41 @@ from langchain_core.tools import tool
 from rag.rag_service import RagSummarizeService
 from agent.tools.Traffic_Tool import get_train_traffic
 from agent.tools.Weather_Tool import get_weather
+from agent.tools.tool_health import ToolHealth, check_all_tool_health, register_tool_health
 
 
 # 实例化 RAG 服务对象：这里在模块加载时就创建好一个实例，
 # 避免每次调用工具都重新初始化（重复加载 embedding 模型、连接向量库等操作很耗时）。
 rag = RagSummarizeService()
+
+
+def _check_rag_health() -> ToolHealth:
+    if rag is None:
+        return ToolHealth(tool="rag_summarize", ok=False, message="RAG 服务未初始化")
+    return ToolHealth(tool="rag_summarize", ok=True, message="RAG 服务已初始化")
+
+
+def _check_current_date_health() -> ToolHealth:
+    return ToolHealth(tool="get_current_date", ok=True, message="系统日期工具可用")
+
+
+register_tool_health("rag_summarize", _check_rag_health)
+register_tool_health("get_current_date", _check_current_date_health)
+
+
+@tool
+def get_tool_health() -> str:
+    """
+    查看当前 Agent 工具链的本地健康状态。
+
+    该工具只检查本地配置和依赖初始化状态，不会主动请求第三方 API。
+    适合在排查工具不可用、凭证缺失、RAG 初始化异常时调用。
+    """
+    health_items = check_all_tool_health()
+    return "\n".join(
+        f"{item.tool}: {'正常' if item.ok else '异常'} - {item.message}"
+        for item in health_items
+    )
 
 
 @tool

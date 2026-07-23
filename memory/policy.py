@@ -19,7 +19,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 from typing import Iterable
 
-from memory.types import MemoryCandidate
+from memory.types import MemoryCandidate, MemoryLifecycle
 
 # -------------- 噪声词白名单：出现这些整句内容直接丢弃 --------------
 # 这类词属于日常对话客套话，没有任何长期记忆价值
@@ -44,10 +44,33 @@ TEMPORARY_MARKERS = (
     "最近",
 )
 
+SENSITIVE_MARKERS = (
+    "身份证",
+    "身份证号",
+    "银行卡",
+    "手机号",
+    "电话号码",
+    "电话",
+    "密码",
+    "验证码",
+    "token",
+    "api key",
+    "API Key",
+    "密钥",
+)
+
+CONFIRM_REQUIRED_TYPES = {"profile"}
+CONFIRM_CONFIDENCE_THRESHOLD = 0.85
+
 
 def _utc_now() -> datetime:
     """获取当前带 UTC 时区的 ``datetime`` 对象（内部工具函数）。"""
     return datetime.now(timezone.utc)
+
+
+def build_memory_key(candidate: MemoryCandidate) -> str:
+    """生成稳定的记忆键，用于去重、治理和后续编辑定位。"""
+    return "|".join((candidate.type, candidate.scope, normalize_text(candidate.content).lower()))
 
 
 def normalize_text(text: str) -> str:
@@ -93,6 +116,48 @@ def should_store_candidate(candidate: MemoryCandidate) -> bool:
     return candidate.confidence >= 0.55
 
 
+def _infer_lifecycle(candidate: MemoryCandidate) -> MemoryLifecycle:
+    """根据类型、作用域和内容推断记忆生命周期。"""
+    content = normalize_text(candidate.content)
+    if candidate.scope == "trip" or candidate.type in {"trip_history", "episodic"}:
+        return "single_trip"
+    if any(marker in content for marker in TEMPORARY_MARKERS):
+        return "temporary"
+    return "long_term"
+
+
+def apply_write_policy(candidate: MemoryCandidate) -> MemoryCandidate | None:
+    """决定候选记忆的写入方式。
+
+    - 敏感信息：不落库。
+    - 置信度不足的画像类信息：落库但暂停使用，等待用户确认。
+    - 其他高置信度低风险信息：自动写入并参与检索。
+    """
+    content = normalize_text(candidate.content)
+    if any(marker in content for marker in SENSITIVE_MARKERS):
+        return None
+
+    write_policy = "auto"
+    status = "active"
+    if candidate.type in CONFIRM_REQUIRED_TYPES and candidate.confidence < CONFIRM_CONFIDENCE_THRESHOLD:
+        write_policy = "confirm"
+        status = "paused"
+
+    return MemoryCandidate(
+        type=candidate.type,
+        scope=candidate.scope,
+        content=content,
+        confidence=candidate.confidence,
+        source=candidate.source,
+        expires_at=candidate.expires_at,
+        memory_key=candidate.memory_key or build_memory_key(candidate),
+        status=status,
+        lifecycle=candidate.lifecycle,
+        write_policy=write_policy,
+        metadata={**candidate.metadata, "governance": write_policy},
+    )
+
+
 def apply_retention_policy(candidate: MemoryCandidate) -> MemoryCandidate:
     """对候选记忆应用「保留策略」：设置过期时间 + 归一化置信度。
 
@@ -114,10 +179,11 @@ def apply_retention_policy(candidate: MemoryCandidate) -> MemoryCandidate:
     """
     content = normalize_text(candidate.content)
     expires_at = candidate.expires_at
+    lifecycle = _infer_lifecycle(candidate)
 
     # 如果 expires_at 还是空，就根据类型或内容判断是否需要设置过期
     if expires_at is None and (
-        candidate.type == "trip_history"
+        candidate.type in {"trip_history", "episodic"}
         or any(marker in content for marker in TEMPORARY_MARKERS)
     ):
         # 当前 UTC 时间 + 180 天，格式化成标准字符串
@@ -132,6 +198,11 @@ def apply_retention_policy(candidate: MemoryCandidate) -> MemoryCandidate:
         confidence=min(max(candidate.confidence, 0.0), 1.0),
         source=candidate.source,
         expires_at=expires_at,
+        memory_key=candidate.memory_key or build_memory_key(candidate),
+        status=candidate.status,
+        lifecycle=lifecycle,
+        write_policy=candidate.write_policy,
+        metadata={**candidate.metadata, "lifecycle": lifecycle},
     )
 
 
@@ -167,16 +238,20 @@ def compact_candidates(candidates: Iterable[MemoryCandidate]) -> list[MemoryCand
     for candidate in candidates:
         # 步骤 1：应用保留策略
         normalized = apply_retention_policy(candidate)
-        # 步骤 2：是否值得保留
-        if not should_store_candidate(normalized):
+        # 步骤 2：应用写入策略；敏感信息会返回 None，直接跳过
+        governed = apply_write_policy(normalized)
+        if governed is None:
+            continue
+        # 步骤 3：是否值得保留
+        if not should_store_candidate(governed):
             continue
 
-        # 步骤 3：判重，保留首次出现的
-        key = dedupe_candidate_key(normalized)
+        # 步骤 4：判重，保留首次出现的
+        key = dedupe_candidate_key(governed)
         if key in seen:
             continue
 
         seen.add(key)
-        compacted.append(normalized)
+        compacted.append(governed)
 
     return compacted

@@ -23,6 +23,7 @@ import os
 import requests
 
 from agent.tools.http_retry import request_with_retry
+from agent.tools.tool_health import ToolHealth, register_tool_health
 from langchain_core.tools import tool
 from utils.config_handler import agent_conf
 from utils.logger_handler import logger
@@ -227,6 +228,25 @@ def _format_weather_forecast_report(city: str, forecasts: list[dict]) -> str:
     forecast_items = [_format_weather_forecast_item(forecast) for forecast in forecasts[:3]]
     # 用 "；" 把每天的句子连起来
     return f"城市{city}未来三天天气预报：" + "；".join(forecast_items)
+
+
+def _check_weather_health() -> ToolHealth:
+    missing_config = []
+    if not _get_qweather_api_key():
+        missing_config.append("weather_api_key")
+    if not _get_qweather_api_host():
+        missing_config.append("weather_api_host")
+
+    if missing_config:
+        return ToolHealth(
+            tool="get_weather",
+            ok=False,
+            message="缺少配置：" + ", ".join(missing_config),
+        )
+    return ToolHealth(tool="get_weather", ok=True, message="天气工具配置正常")
+
+
+register_tool_health("get_weather", _check_weather_health)
 
 
 @tool

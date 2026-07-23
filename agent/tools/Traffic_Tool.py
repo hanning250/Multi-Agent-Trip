@@ -31,6 +31,7 @@ from typing import Any
 
 import requests
 from agent.tools.http_retry import request_with_retry
+from agent.tools.tool_health import ToolHealth, register_tool_health
 from langchain_core.tools import tool
 from utils.config_handler import agent_conf
 from utils.logger_handler import logger
@@ -488,6 +489,19 @@ def _format_train_ticket_report(
         f"{departure_date}{start_city}到{end_city}的{transport_name}共查询到{len(train_items)}趟，"
         f"推荐先看这些：" + "；".join(formatted_items) + omitted_text
     )
+
+
+def _check_train_traffic_health() -> ToolHealth:
+    if not _get_train_appcode():
+        return ToolHealth(
+            tool="get_train_traffic",
+            ok=False,
+            message="缺少配置：train_api_appcode 或环境变量 ALIYUN_TRAIN_APPCODE",
+        )
+    return ToolHealth(tool="get_train_traffic", ok=True, message="交通工具配置正常")
+
+
+register_tool_health("get_train_traffic", _check_train_traffic_health)
 
 
 @tool

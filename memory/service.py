@@ -56,6 +56,7 @@ class MemoryService:
         """
         # 第一步：调用检索器搜索与 query 最相关的 N 条记忆
         records = self.retriever.retrieve(user_id=user_id, query=query, limit=limit)
+        self.store.mark_memories_used([record.id for record in records])
         # 第二步：把 MemoryRecord 列表格式化为中文自然语言文本
         return format_memory_context(records)
 

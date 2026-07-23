@@ -11,12 +11,15 @@ ReAct 是一种经典的 Agent 工作模式：Reasoning（思考） + Acting（�
     - 通过 system_prompt_inject 中间件把系统提示词 + 用户长期记忆注入到每次模型调用前
     - 对外暴露 execute_stream() 方法，以「流式」方式返回 LLM 的输出文字
 """
+import uuid
+
 from langchain_core.messages import AIMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.prebuilt import create_react_agent
 
 from agent.tools.agent_tools import (
     get_current_date,
+    get_tool_health,
     get_train_traffic,
     get_weather,
     rag_summarize,
@@ -26,6 +29,7 @@ from agent.tools.middleware import (
     wrap_agent_tools,
 )
 from model.factory import chat_model
+from utils.logger_handler import logger
 
 
 class ReactAgent:
@@ -55,6 +59,7 @@ class ReactAgent:
             get_weather,
             get_train_traffic,
             get_current_date,
+            get_tool_health,
         ]
 
         # MemorySaver 是 LangGraph 提供的「运行时检查点」内存存储
@@ -98,12 +103,15 @@ class ReactAgent:
         # LangGraph 的配置：所有「可配置参数」都放在 configurable 字典里
         #   thread_id:       给 checkpointer 用，定位是哪段对话
         #   memory_context:  自定义字段，在 system_prompt_inject 里会被取出来拼到系统提示词里
+        trace_id = uuid.uuid4().hex[:12]
         config = {
             "configurable": {
                 "thread_id": thread_id,
                 "memory_context": memory_context,
+                "trace_id": trace_id,
             }
         }
+        logger.info("[Agent请求] 链路ID=%s｜会话ID=%s｜开始处理", trace_id, thread_id)
 
         try:
             # 以 values 模式流式迭代 Agent 状态
@@ -123,8 +131,7 @@ class ReactAgent:
                     # 这样前端每一段收到的内容末尾都有换行，段落之间不会挤成一坨
                     yield latest_message.content.strip() + "\n"
         finally:
-            # 这里预留异常清理的位置，目前没有额外资源需要释放
-            pass
+            logger.info("[Agent请求] 链路ID=%s｜会话ID=%s｜处理结束", trace_id, thread_id)
 
 
 if __name__ == "__main__":

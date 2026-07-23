@@ -41,6 +41,11 @@ from langchain_core.tools.structured import StructuredTool
 
 from utils.logger_handler import logger
 from utils.prompt_loader import load_system_prompts
+from agent.tools.tool_runtime import (
+    arun_tool_with_monitoring,
+    get_trace_id,
+    run_tool_with_monitoring,
+)
 
 
 def system_prompt_inject(state: dict[str, Any], config: RunnableConfig | None = None) -> Sequence[BaseMessage]:
@@ -69,8 +74,10 @@ def system_prompt_inject(state: dict[str, Any], config: RunnableConfig | None = 
                                这个返回值会被直接传给大模型作为输入。
     """
     messages = state["messages"]
+    configurable = (config or {}).get("configurable", {})
+    trace_id = str(configurable.get("trace_id") or "no-trace")
     # INFO 级别日志：记录马上要调用模型了，目前有多少条消息（快速观察对话长度）
-    logger.info(f"[log_before_model]即将调用模型，带有{len(messages)}条消息。")
+    logger.info("[模型调用] 链路ID=%s｜准备调用模型｜消息数=%s", trace_id, len(messages))
 
     if messages:
         # DEBUG 级别日志：打印最后一条消息的类型和内容
@@ -78,10 +85,13 @@ def system_prompt_inject(state: dict[str, Any], config: RunnableConfig | None = 
         latest_message = messages[-1]
         # getattr 加兜底：确保不管是什么子类的消息，都能拿到内容字符串
         content = getattr(latest_message, "content", str(latest_message))
-        logger.debug(f"[log_before_model]{type(latest_message).__name__} | {str(content).strip()}")
+        logger.debug(
+            "[模型调用] 链路ID=%s｜最新消息类型=%s｜内容=%s",
+            trace_id,
+            type(latest_message).__name__,
+            str(content).strip(),
+        )
 
-    # 从 config 中解 configurable 字典（LangChain 的约定：用户自定义参数都放这里）
-    configurable = (config or {}).get("configurable", {})
     memory_context = configurable.get("memory_context", "")
 
     # 系统提示词的两部分：基础角色设定 + 长期记忆上下文
@@ -133,21 +143,13 @@ def wrap_agent_tool(tool: BaseTool) -> BaseTool:
         异常:
             Exception: 原工具抛什么异常，这里就重新抛什么异常（不吞错）。
         """
-        # 调用前：打 INFO 日志记录工具名和入参，便于排查"Agent 到底让工具做了什么"
-        logger.info(f"[tool monitor]执行工具：{tool.name}")
-        logger.info(f"[tool monitor]传入参数：{kwargs}")
-
-        try:
-            # 调用原工具：invoke + 传参 + 透传 config
-            result = tool.invoke(kwargs, config=config)
-            # 调用成功：打 INFO 日志，便于确认哪些工具调用成功了
-            logger.info(f"[tool monitor]工具{tool.name}调用成功")
-            return result
-        except Exception as exc:
-            # 调用失败：打 ERROR 日志记录原因，然后原样抛出
-            # 日志里一定要带 tool.name，因为多个工具同时使用时需要定位是哪个坏了
-            logger.error(f"工具{tool.name}调用失败，原因：{str(exc)}")
-            raise
+        trace_id = get_trace_id(config)
+        return run_tool_with_monitoring(
+            tool_name=tool.name,
+            trace_id=trace_id,
+            kwargs=kwargs,
+            call=lambda: tool.invoke(kwargs, config=config),
+        )
 
     async def wrapped_coroutine(config: RunnableConfig | None = None, **kwargs: Any) -> Any:
         """
@@ -166,17 +168,13 @@ def wrap_agent_tool(tool: BaseTool) -> BaseTool:
         异常:
             Exception: 原工具抛什么，这里重新抛什么。
         """
-        logger.info(f"[tool monitor]执行工具：{tool.name}")
-        logger.info(f"[tool monitor]传入参数：{kwargs}")
-
-        try:
-            # 异步调用要用 await，否则拿到的只是一个协程对象，不会真正执行
-            result = await tool.ainvoke(kwargs, config=config)
-            logger.info(f"[tool monitor]工具{tool.name}调用成功")
-            return result
-        except Exception as exc:
-            logger.error(f"工具{tool.name}调用失败，原因：{str(exc)}")
-            raise
+        trace_id = get_trace_id(config)
+        return await arun_tool_with_monitoring(
+            tool_name=tool.name,
+            trace_id=trace_id,
+            kwargs=kwargs,
+            call=lambda: tool.ainvoke(kwargs, config=config),
+        )
 
     # 用 StructuredTool.from_function 把两个包装函数重新注册成 StructuredTool
     # 这里保留原工具的所有元信息（name、description、args_schema 等），

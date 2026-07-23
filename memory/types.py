@@ -17,21 +17,38 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from typing import Literal
+from dataclasses import dataclass, field
+from typing import Any, Literal, TypeAlias
 
 # -------------- 类型别名：用 Literal 限制可选取值 --------------
 # Literal 的好处：IDE 可以自动补全，mypy 等静态检查工具可以校验字符串是否合法
 
-# 记忆类型：分别对应「偏好」「约束」「画像」「厌恶」「旅行历史」
-MemoryType = Literal["preference", "constraint", "profile", "dislike", "trip_history"]
+# 记忆类型：分别对应「偏好」「约束」「画像」「厌恶」「旅行经历」
+# episodic 是治理层推荐命名，trip_history 保留给历史数据兼容。
+MemoryType: TypeAlias = Literal[
+    "preference",
+    "constraint",
+    "profile",
+    "dislike",
+    "trip_history",
+    "episodic",
+]
+
+# 记忆状态：active 参与检索；paused 保留但不注入 Agent；archived 归档保留。
+MemoryStatus: TypeAlias = Literal["active", "paused", "archived"]
+
+# 记忆生命周期：long_term 长期有效；temporary 近期有效；single_trip 仅单次旅行有效。
+MemoryLifecycle: TypeAlias = Literal["long_term", "temporary", "single_trip"]
+
+# 写入策略：auto 自动可用；confirm 需要用户确认后再参与检索；skip 不落库。
+MemoryWritePolicy: TypeAlias = Literal["auto", "confirm", "skip"]
 
 # 记忆作用域（范围）：
 # - global ：全局有效（比如用户画像）
 # - travel ：所有旅游场景有效（比如普遍的旅游偏好）
 # - city   ：按城市粒度有效（当前未使用，预留扩展）
 # - trip   ：单次旅行内有效（往往带时效性，会被设置过期时间）
-MemoryScope = Literal["global", "travel", "city", "trip"]
+MemoryScope: TypeAlias = Literal["global", "travel", "city", "trip"]
 
 
 @dataclass(frozen=True)
@@ -66,6 +83,12 @@ class MemoryRecord:
     created_at: str
     updated_at: str
     expires_at: str | None = None
+    memory_key: str | None = None
+    status: MemoryStatus = "active"
+    lifecycle: MemoryLifecycle = "long_term"
+    last_used_at: str | None = None
+    write_policy: MemoryWritePolicy = "auto"
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -98,3 +121,8 @@ class MemoryCandidate:
     confidence: float
     source: str = "conversation"
     expires_at: str | None = None
+    memory_key: str | None = None
+    status: MemoryStatus = "active"
+    lifecycle: MemoryLifecycle = "long_term"
+    write_policy: MemoryWritePolicy = "auto"
+    metadata: dict[str, Any] = field(default_factory=dict)

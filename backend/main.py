@@ -364,6 +364,22 @@ class MemoryItemResponse(BaseModel):
     created_at: str
     updated_at: str
     expires_at: str | None = None
+    memory_key: str | None = None
+    status: str = "active"
+    lifecycle: str = "long_term"
+    last_used_at: str | None = None
+    write_policy: str = "auto"
+    metadata: dict[str, object] = Field(default_factory=dict)
+
+
+class MemoryUpdateRequest(BaseModel):
+    """编辑长期记忆的请求格式。字段不传表示不修改。"""
+    content: str | None = None
+    confidence: float | None = Field(default=None, ge=0.0, le=1.0)
+    status: Literal["active", "paused", "archived"] | None = None
+    lifecycle: Literal["long_term", "temporary", "single_trip"] | None = None
+    expires_at: str | None = None
+    metadata: dict[str, object] | None = None
 
 
 class MemoryDeleteResponse(BaseModel):
@@ -377,15 +393,41 @@ class MemoryClearResponse(BaseModel):
 
 
 @app.get("/api/memory", response_model=list[MemoryItemResponse])
-def list_memories(user_id: str, limit: int = 20) -> list[MemoryItemResponse]:
+def list_memories(user_id: str, limit: int = 20, active_only: bool = False) -> list[MemoryItemResponse]:
     """
     列出某个用户的长期记忆列表（GET）
     参数：
         user_id: 用户 ID
         limit:   最多返回多少条，默认 20 条，防止数据太多影响页面渲染
+        active_only: 是否只查看会被 Agent 使用的 active 记忆，默认 False 便于治理全部记忆
     """
-    records = get_memory_service().store.list_memories(user_id=user_id, limit=limit)
+    records = get_memory_service().store.list_memories(user_id=user_id, limit=limit, active_only=active_only)
     return [MemoryItemResponse(**record.__dict__) for record in records]
+
+
+@app.patch("/api/memory/{memory_id}", response_model=MemoryItemResponse)
+def update_memory(memory_id: str, request: MemoryUpdateRequest) -> MemoryItemResponse:
+    """
+    编辑单条长期记忆（PATCH）
+    支持修改内容、置信度、状态、生命周期、过期时间和治理元数据。
+    状态说明：active=参与检索，paused=暂停使用，archived=归档保留。
+    """
+    expires_at = request.expires_at
+    if "expires_at" in request.model_fields_set and expires_at is None:
+        expires_at = ""
+
+    record = get_memory_service().store.update_memory(
+        memory_id,
+        content=request.content,
+        confidence=request.confidence,
+        status=request.status,
+        lifecycle=request.lifecycle,
+        expires_at=expires_at,
+        metadata=request.metadata,
+    )
+    if record is None:
+        raise HTTPException(status_code=404, detail="记忆不存在")
+    return MemoryItemResponse(**record.__dict__)
 
 
 @app.delete("/api/memory/{memory_id}", response_model=MemoryDeleteResponse)
