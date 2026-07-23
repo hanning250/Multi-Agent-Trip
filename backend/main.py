@@ -26,6 +26,7 @@ from agent.react_agent import ReactAgent
 from conversation.service import ConversationService
 from memory.identity import resolve_conversation_identity
 from memory.service import MemoryService
+from memory.types import MemoryRecord
 from utils.logger_handler import logger
 
 
@@ -105,6 +106,83 @@ def sse_event(event: str, data: dict[str, object]) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+
+_TOOL_EXPLAIN_LABELS = {
+    "rag_summarize": ("旅行知识库", "检索旅行攻略与知识库资料"),
+    "get_weather": ("天气工具", "查询目的地天气"),
+    "get_train_traffic": ("交通工具", "查询火车/高铁车次"),
+    "get_current_date": ("日期工具", "确认当前日期"),
+    "get_tool_health": ("工具健康检查", "确认工具链可用性"),
+}
+
+_MEMORY_TYPE_LABELS = {
+    "profile": "用户画像",
+    "preference": "偏好",
+    "dislike": "避雷偏好",
+    "constraint": "约束条件",
+    "episodic": "旅行经历",
+    "trip_history": "旅行经历",
+}
+
+
+def explain_tool_label(tool_name: str) -> str:
+    return _TOOL_EXPLAIN_LABELS.get(tool_name, (tool_name, "调用辅助能力"))[0]
+
+
+def explain_tool_action(tool_name: str) -> str:
+    return _TOOL_EXPLAIN_LABELS.get(tool_name, (tool_name, "调用辅助能力"))[1]
+
+
+def memory_to_explain_item(record: MemoryRecord) -> dict[str, object]:
+    return {
+        "id": record.id,
+        "type": record.type,
+        "type_label": _MEMORY_TYPE_LABELS.get(record.type, record.type),
+        "content": record.content,
+        "confidence": record.confidence,
+    }
+
+
+def build_capabilities(tool_names: set[str], memory_records: list[MemoryRecord]) -> list[dict[str, str]]:
+    capabilities = [
+        {
+            "id": tool_name,
+            "label": explain_tool_label(tool_name),
+            "detail": explain_tool_action(tool_name),
+        }
+        for tool_name in sorted(tool_names)
+    ]
+    if memory_records:
+        capabilities.append(
+            {
+                "id": "memory",
+                "label": "记忆系统",
+                "detail": "使用了与本次问题相关的历史偏好",
+            }
+        )
+    return capabilities
+
+
+def build_evidence(tool_summaries: dict[str, str], memory_records: list[MemoryRecord]) -> list[dict[str, str]]:
+    evidence = [
+        {
+            "id": f"tool-{tool_name}",
+            "label": explain_tool_label(tool_name),
+            "content": summary or f"已完成{explain_tool_action(tool_name)}",
+        }
+        for tool_name, summary in tool_summaries.items()
+    ]
+    evidence.extend(
+        {
+            "id": f"memory-{record.id}",
+            "label": _MEMORY_TYPE_LABELS.get(record.type, record.type),
+            "content": record.content,
+        }
+        for record in memory_records
+    )
+    return evidence
+
+
 def stream_agent_response(request: ChatRequest) -> Iterator[str]:
     """
     核心业务逻辑：流式调用 Agent 生成回复，并持久化对话和记忆
@@ -127,15 +205,15 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
         user_id=request.user_id,
     )
     memory_service = get_memory_service()
-    memory_context = memory_service.build_context(
+    memory_context, used_memory_records = memory_service.build_context_with_records(
         user_id=identity.user_id,
         query=request.message,
     )
     assistant_chunks: list[str] = []
+    used_tool_names: set[str] = set()
+    tool_summaries: dict[str, str] = {}
 
     try:
-        # 发送开始事件，把后端自动生成的 session_id 和 user_id 返回给前端
-        # 前端下次请求时带上这个 session_id 就能接着同一个会话聊
         yield sse_event(
             "start",
             {
@@ -143,37 +221,104 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
                 "user_id": identity.user_id,
             },
         )
-        # 逐块读取 Agent 的输出
-        # stream_mode="values" 会把当前 Agent 状态的 messages 数组整个返回
-        # 所以我们每次取 messages 的最后一条，看它是不是 AI 输出的新文字
-        for chunk in get_agent().execute_stream(
+        yield sse_event(
+            "timeline_step",
+            {
+                "id": "understand",
+                "title": "理解需求",
+                "detail": "已识别您的出行规划需求",
+                "status": "done",
+            },
+        )
+        if used_memory_records:
+            yield sse_event(
+                "memories_used",
+                {
+                    "items": [memory_to_explain_item(record) for record in used_memory_records],
+                },
+            )
+            yield sse_event(
+                "timeline_step",
+                {
+                    "id": "memory",
+                    "title": "结合偏好",
+                    "detail": f"使用了 {len(used_memory_records)} 条相关历史偏好",
+                    "status": "done",
+                },
+            )
+
+        for agent_event in get_agent().execute_stream_events(
             request.message,
             thread_id=identity.thread_id,
             memory_context=memory_context,
         ):
-            if chunk:
-                assistant_chunks.append(chunk)
-                yield sse_event("token", {"content": chunk})
+            event_name = str(agent_event.get("event"))
+            data = agent_event.get("data", {})
 
-        # 所有片段拼起来就是完整的 AI 回复，去除首尾空白
-        # 如果 AI 什么都没输出（例如调用工具但没文字），就记为 None
+            if event_name == "token" and isinstance(data, dict):
+                content = str(data.get("content") or "")
+                if content:
+                    assistant_chunks.append(content)
+                    yield sse_event("token", {"content": content})
+                continue
+
+            if event_name == "tool_status" and isinstance(data, dict):
+                tool_name = str(data.get("tool_name") or "")
+                if tool_name:
+                    used_tool_names.add(tool_name)
+                    summary = str(data.get("summary") or "")
+                    if summary:
+                        tool_summaries[tool_name] = summary
+                yield sse_event("tool_status", data)
+                continue
+
         assistant_message = "".join(assistant_chunks).strip() or None
-        # 保存本轮对话到会话历史 JSON 文件（前端「历史会话」功能用到）
         get_conversation_service().append_turn(
             user_id=identity.user_id,
             session_id=identity.session_id,
             user_message=request.message,
             assistant_message=assistant_message,
         )
-        # 从这轮对话中提取用户的长期记忆（例如「用户喜欢山景」「用户预算 3000」）
-        # 并写入 SQLite，下次问相关问题时会自动带上这些信息
         stored_records = memory_service.remember(
             user_id=identity.user_id,
             user_message=request.message,
             assistant_message=assistant_message,
         )
 
-        # 发送完成事件，把本轮共保存了多少条长期记忆告诉前端（可以在调试面板显示）
+        yield sse_event(
+            "explain_done",
+            {
+                "capabilities": build_capabilities(used_tool_names, used_memory_records),
+                "evidence": build_evidence(tool_summaries, used_memory_records),
+                "timeline": [
+                    {
+                        "id": "understand",
+                        "title": "理解需求",
+                        "detail": "已识别您的出行规划需求",
+                        "status": "done",
+                    },
+                    {
+                        "id": "tools",
+                        "title": "查询工具",
+                        "detail": "已完成相关工具查询" if used_tool_names else "本次未调用外部查询工具",
+                        "status": "done",
+                    },
+                    {
+                        "id": "memory",
+                        "title": "结合偏好",
+                        "detail": f"使用了 {len(used_memory_records)} 条相关历史偏好" if used_memory_records else "本次未使用历史偏好",
+                        "status": "done",
+                    },
+                    {
+                        "id": "answer",
+                        "title": "生成建议",
+                        "detail": "已生成面向本次需求的出行建议",
+                        "status": "done",
+                    },
+                ],
+                "memories_used": [memory_to_explain_item(record) for record in used_memory_records],
+            },
+        )
         yield sse_event(
             "done",
             {

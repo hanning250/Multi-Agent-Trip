@@ -40,6 +40,17 @@ class MemoryService:
         # 检索器内部封装了对 store.search_memories 的调用
         self.retriever = MemoryRetriever(self.store)
 
+    def build_context_with_records(
+        self,
+        user_id: str,
+        query: str,
+        limit: int = 5,
+    ) -> tuple[str, list[MemoryRecord]]:
+        """构建记忆上下文，并返回本次实际注入的记忆记录。"""
+        records = self.retriever.retrieve(user_id=user_id, query=query, limit=limit)
+        self.store.mark_memories_used([record.id for record in records])
+        return format_memory_context(records), records
+
     def build_context(self, user_id: str, query: str, limit: int = 5) -> str:
         """构建供 LLM 使用的记忆上下文文本。
 
@@ -54,11 +65,8 @@ class MemoryService:
         :param limit: 最多返回多少条记忆，默认 5 条。
         :return: 格式化后的记忆上下文字符串；如果没有相关记忆则返回空串。
         """
-        # 第一步：调用检索器搜索与 query 最相关的 N 条记忆
-        records = self.retriever.retrieve(user_id=user_id, query=query, limit=limit)
-        self.store.mark_memories_used([record.id for record in records])
-        # 第二步：把 MemoryRecord 列表格式化为中文自然语言文本
-        return format_memory_context(records)
+        context, _records = self.build_context_with_records(user_id=user_id, query=query, limit=limit)
+        return context
 
     def remember(
         self,

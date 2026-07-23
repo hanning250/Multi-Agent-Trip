@@ -1,9 +1,13 @@
+import { useEffect, useRef } from 'react';
 import { MessageBubble } from './MessageBubble';
-import type { ChatMessage, ChatStatus } from '../types';
+import type { ChatMessage, ChatStatus, UsedMemoryItem } from '../types';
 
 type ChatWindowProps = {
   messages: ChatMessage[];
   status: ChatStatus;
+  onIgnoreMemoryOnce: (messageId: string, memoryId: string) => void;
+  onPauseMemory: (messageId: string, memoryId: string) => void;
+  onEditMemory: (messageId: string, memory: UsedMemoryItem) => void;
 };
 
 const getStatusText = (status: ChatStatus) => {
@@ -12,11 +16,25 @@ const getStatusText = (status: ChatStatus) => {
   return '';
 };
 
-export function ChatWindow({ messages, status }: ChatWindowProps) {
+export function ChatWindow({
+  messages,
+  status,
+  onIgnoreMemoryOnce,
+  onPauseMemory,
+  onEditMemory,
+}: ChatWindowProps) {
+  const containerRef = useRef<HTMLElement>(null);
   const thinkingText = getStatusText(status);
 
+  useEffect(() => {
+    const container = containerRef.current;
+    if (container) {
+      container.scrollTop = container.scrollHeight;
+    }
+  }, [messages, thinkingText]);
+
   return (
-    <section className="chat-window" aria-live="polite">
+    <section ref={containerRef} className="chat-window" aria-live="polite">
       {messages.length === 0 ? (
         <div className="empty-state">
           <div className="empty-icon">🏞️</div>
@@ -25,7 +43,15 @@ export function ChatWindow({ messages, status }: ChatWindowProps) {
           <p>输入您想去的目的地，我将为您提供详细的旅游攻略、景点推荐、美食指南和旅行建议。</p>
         </div>
       ) : (
-        messages.map((message) => <MessageBubble key={message.id} message={message} />)
+        messages.map((message) => (
+          <MessageBubble
+            key={message.id}
+            message={message}
+            onIgnoreMemoryOnce={onIgnoreMemoryOnce}
+            onPauseMemory={onPauseMemory}
+            onEditMemory={onEditMemory}
+          />
+        ))
       )}
 
       {thinkingText && (

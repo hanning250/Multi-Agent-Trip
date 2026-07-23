@@ -13,7 +13,7 @@ ReAct 是一种经典的 Agent 工作模式：Reasoning（思考） + Acting（�
 """
 import uuid
 
-from langchain_core.messages import AIMessage
+from langchain_core.messages import AIMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.prebuilt import create_react_agent
 
@@ -30,6 +30,39 @@ from agent.tools.middleware import (
 )
 from model.factory import chat_model
 from utils.logger_handler import logger
+
+_TOOL_LABELS = {
+    "rag_summarize": "旅行知识库",
+    "get_weather": "天气工具",
+    "get_train_traffic": "交通工具",
+    "get_current_date": "日期工具",
+    "get_tool_health": "工具健康检查",
+}
+
+_TOOL_ACTIONS = {
+    "rag_summarize": "检索旅行攻略与知识库资料",
+    "get_weather": "查询目的地天气",
+    "get_train_traffic": "查询火车/高铁车次",
+    "get_current_date": "确认当前日期",
+    "get_tool_health": "检查工具链可用性",
+}
+
+
+def _tool_label(tool_name: str) -> str:
+    return _TOOL_LABELS.get(tool_name, tool_name)
+
+
+def _tool_action(tool_name: str) -> str:
+    return _TOOL_ACTIONS.get(tool_name, "调用辅助能力")
+
+
+def _safe_result_summary(tool_name: str, content: object) -> str:
+    text = str(content).strip().replace("\n", " ")
+    if not text:
+        return f"{_tool_label(tool_name)}已返回结果"
+    if text.startswith("{") or text.startswith("["):
+        return f"{_tool_label(tool_name)}已返回结构化结果"
+    return text[:90] + ("..." if len(text) > 90 else "")
 
 
 class ReactAgent:
@@ -49,11 +82,6 @@ class ReactAgent:
             2. 创建 MemorySaver，用于保存 LangGraph 内部对话状态（短期记忆）
             3. 调用 langgraph 提供的 create_react_agent 工厂函数组装出完整的 Agent
         """
-        # 注册给 Agent 可用的工具，顺序不影响功能
-        #   rag_summarize:   从本地知识库（data/*.txt）中检索资料并总结回答
-        #   get_weather:     调用和风天气 API 查询城市未来三天天气预报
-        #   get_train_traffic: 调用阿里云 API 查询火车/高铁班次和票价
-        #   get_current_date: 获取当前日期字符串（给 LLM 做日期参考，避免它记错今天是几号）
         tools = [
             rag_summarize,
             get_weather,
@@ -62,15 +90,7 @@ class ReactAgent:
             get_tool_health,
         ]
 
-        # MemorySaver 是 LangGraph 提供的「运行时检查点」内存存储
-        # 作用：同一个 thread_id 的多次请求，会从这里加载之前的消息历史
-        # 也就是让 Agent 在同一段对话中记得前面聊过什么（短期记忆，进程重启会丢失）
         self.checkpointer = MemorySaver()
-        # 使用 langgraph 预构建的 create_react_agent 创建 ReAct 智能体
-        #   model:            推理用的大语言模型（从 factory 中拿到的 ChatOpenAI 实例）
-        #   tools:            包了一层中间件的工具列表（中间件会记录日志）
-        #   state_modifier:   在把消息喂给 LLM 之前自动调用的函数，用于注入系统提示词 + 长期记忆上下文
-        #   checkpointer:     状态持久化，让多轮对话工作
         self.agent = create_react_agent(
             model=chat_model,
             tools=wrap_agent_tools(tools),
@@ -78,32 +98,13 @@ class ReactAgent:
             checkpointer=self.checkpointer,
         )
 
-    def execute_stream(self, query: str, thread_id: str, memory_context: str = ""):
-        """
-        流式执行 Agent 并逐段返回 LLM 输出的文字（用于前端打字机效果）
-
-        参数：
-            query:           用户本轮输入的问题文本
-            thread_id:       对话线程 ID，格式是 "{user_id}:{session_id}"
-                             作用是让 MemorySaver 找到对应的历史消息，实现多轮对话
-            memory_context:  从 SQLite 长期记忆中检索出的用户偏好上下文文本
-                             会通过 configurable 传给 middleware，拼接到系统提示词后面
-
-        产生（yield）：
-            每一小段 AI 输出的文字（字符串），通常是一个字、一个词或一句话
-            最后统一加一个换行符，让前端显示的段落更清晰
-        """
-        # 构造 Agent 的初始输入：只有一条用户消息
-        # LangGraph 后续会自己把中间的工具调用、工具返回、AI 回复等消息 append 到这个列表里
+    def _base_input_and_config(self, query: str, thread_id: str, memory_context: str):
+        trace_id = uuid.uuid4().hex[:12]
         input_dict = {
             "messages": [
                 {"role": "user", "content": query},
             ]
         }
-        # LangGraph 的配置：所有「可配置参数」都放在 configurable 字典里
-        #   thread_id:       给 checkpointer 用，定位是哪段对话
-        #   memory_context:  自定义字段，在 system_prompt_inject 里会被取出来拼到系统提示词里
-        trace_id = uuid.uuid4().hex[:12]
         config = {
             "configurable": {
                 "thread_id": thread_id,
@@ -111,24 +112,84 @@ class ReactAgent:
                 "trace_id": trace_id,
             }
         }
+        return input_dict, config, trace_id
+
+    def execute_stream_events(self, query: str, thread_id: str, memory_context: str = ""):
+        """流式执行 Agent，并输出前端可消费的产品化事件。"""
+        input_dict, config, trace_id = self._base_input_and_config(query, thread_id, memory_context)
         logger.info("[Agent请求] 链路ID=%s｜会话ID=%s｜开始处理", trace_id, thread_id)
 
+        started_tool_calls: set[str] = set()
+        tool_names_by_call_id: dict[str, str] = {}
+        completed_tool_calls: set[str] = set()
+
         try:
-            # 以 values 模式流式迭代 Agent 状态
-            # stream_mode="values" 的含义是：每当 Agent 内部状态变化一次，就 yield 一次完整的状态值
-            # 对于聊天场景，状态里最关键的字段就是 messages（对话消息数组）
             for chunk in self.agent.stream(
                 input_dict,
                 config=config,
                 stream_mode="values",
             ):
-                # 每次拿到最新的 messages 数组的最后一条消息
                 latest_message = chunk["messages"][-1]
-                # 只处理 AIMessage 类型且 content 非空的消息
-                # 因为中间还会出现 ToolMessage（工具返回值）、HumanMessage（用户消息）等，这些不需要吐给前端
+
+                if isinstance(latest_message, AIMessage):
+                    for tool_call in latest_message.tool_calls or []:
+                        call_id = str(tool_call.get("id") or "")
+                        tool_name = str(tool_call.get("name") or "")
+                        if not call_id or not tool_name or call_id in started_tool_calls:
+                            continue
+                        started_tool_calls.add(call_id)
+                        tool_names_by_call_id[call_id] = tool_name
+                        yield {
+                            "event": "tool_status",
+                            "data": {
+                                "tool_name": tool_name,
+                                "label": _tool_label(tool_name),
+                                "action": _tool_action(tool_name),
+                                "status": "running",
+                            },
+                        }
+
+                    if latest_message.content:
+                        yield {
+                            "event": "token",
+                            "data": {"content": latest_message.content.strip() + "\n"},
+                        }
+                    continue
+
+                if isinstance(latest_message, ToolMessage):
+                    call_id = str(latest_message.tool_call_id or "")
+                    if not call_id or call_id in completed_tool_calls:
+                        continue
+                    completed_tool_calls.add(call_id)
+                    tool_name = str(getattr(latest_message, "name", None) or tool_names_by_call_id.get(call_id) or "tool")
+                    yield {
+                        "event": "tool_status",
+                        "data": {
+                            "tool_name": tool_name,
+                            "label": _tool_label(tool_name),
+                            "action": _tool_action(tool_name),
+                            "status": "done",
+                            "summary": _safe_result_summary(tool_name, latest_message.content),
+                        },
+                    }
+        finally:
+            logger.info("[Agent请求] 链路ID=%s｜会话ID=%s｜处理结束", trace_id, thread_id)
+
+    def execute_stream(self, query: str, thread_id: str, memory_context: str = ""):
+        """
+        流式执行 Agent 并逐段返回 LLM 输出的文字（用于前端打字机效果）。
+        """
+        input_dict, config, trace_id = self._base_input_and_config(query, thread_id, memory_context)
+        logger.info("[Agent请求] 链路ID=%s｜会话ID=%s｜开始处理", trace_id, thread_id)
+
+        try:
+            for chunk in self.agent.stream(
+                input_dict,
+                config=config,
+                stream_mode="values",
+            ):
+                latest_message = chunk["messages"][-1]
                 if isinstance(latest_message, AIMessage) and latest_message.content:
-                    # 去除文字首尾的多余空白，再追加一个换行符
-                    # 这样前端每一段收到的内容末尾都有换行，段落之间不会挤成一坨
                     yield latest_message.content.strip() + "\n"
         finally:
             logger.info("[Agent请求] 链路ID=%s｜会话ID=%s｜处理结束", trace_id, thread_id)

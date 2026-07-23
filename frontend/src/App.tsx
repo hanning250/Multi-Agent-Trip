@@ -9,12 +9,14 @@ import {
 import { ChatInput } from './components/ChatInput';
 import { ChatWindow } from './components/ChatWindow';
 import { ConversationSidebar } from './components/ConversationSidebar';
-import type { ChatMessage, ChatStatus } from './types';
+import { pauseMemory, updateMemoryContent } from './api/memory';
+import type { ChatMessage, ChatStatus, ExplainState, ToolStatusItem, UsedMemoryItem } from './types';
 
 const SESSION_STORAGE_KEY = 'travel-agent-session-id';
 const USER_ID = 'local-user';
 const createMessageId = () => crypto.randomUUID();
 const createSessionId = () => `session-${Date.now()}-${crypto.randomUUID().slice(0, 8)}`;
+const nowISO = () => new Date().toISOString();
 
 const getStoredSessionId = () => {
   const storedSessionId = localStorage.getItem(SESSION_STORAGE_KEY);
@@ -35,6 +37,18 @@ export default function App() {
   const [isLoadingConversations, setIsLoadingConversations] = useState(false);
 
   const isBusy = chatStatus === 'connecting' || chatStatus === 'streaming';
+
+  useEffect(() => {
+    if (!error) return;
+    const timer = window.setTimeout(() => setError(null), 4000);
+    return () => window.clearTimeout(timer);
+  }, [error]);
+
+  useEffect(() => {
+    if (!memoryNotice) return;
+    const timer = window.setTimeout(() => setMemoryNotice(null), 3000);
+    return () => window.clearTimeout(timer);
+  }, [memoryNotice]);
 
   const refreshConversations = async () => {
     setIsLoadingConversations(true);
@@ -63,6 +77,96 @@ export default function App() {
     );
   };
 
+  const updateAssistantMessage = (
+    messageId: string,
+    updater: (message: ChatMessage) => ChatMessage,
+  ) => {
+    setMessages((current) =>
+      current.map((message) => (message.id === messageId ? updater(message) : message)),
+    );
+  };
+
+  const mergeToolStatus = (messageId: string, item: ToolStatusItem) => {
+    updateAssistantMessage(messageId, (message) => {
+      const currentStatuses = message.tool_statuses ?? [];
+      const exists = currentStatuses.some((status) => status.tool_name === item.tool_name);
+      return {
+        ...message,
+        tool_statuses: exists
+          ? currentStatuses.map((status) => (status.tool_name === item.tool_name ? item : status))
+          : [...currentStatuses, item],
+      };
+    });
+  };
+
+  const mergeExplainState = (messageId: string, explain: ExplainState) => {
+    updateAssistantMessage(messageId, (message) => ({
+      ...message,
+      explain,
+    }));
+  };
+
+  const markMemoryCorrection = (
+    messageId: string,
+    memoryId: string,
+    correction: UsedMemoryItem['correction'],
+  ) => {
+    updateAssistantMessage(messageId, (message) => ({
+      ...message,
+      explain: message.explain
+        ? {
+            ...message.explain,
+            memories_used: message.explain.memories_used.map((memory) =>
+              memory.id === memoryId ? { ...memory, correction } : memory,
+            ),
+          }
+        : message.explain,
+    }));
+  };
+
+  const ignoreMemoryOnce = (messageId: string, memoryId: string) => {
+    markMemoryCorrection(messageId, memoryId, 'ignored_once');
+    setMemoryNotice('已在本次回答中标记该偏好不适用');
+  };
+
+  const pauseMemoryForFuture = async (messageId: string, memoryId: string) => {
+    try {
+      await pauseMemory(memoryId);
+      markMemoryCorrection(messageId, memoryId, 'paused');
+      setMemoryNotice('以后将不再自动使用这条偏好');
+    } catch (exc) {
+      const message = exc instanceof Error ? exc.message : '暂停偏好失败';
+      setError(message);
+    }
+  };
+
+  const editMemory = async (messageId: string, memory: UsedMemoryItem) => {
+    const nextContent = window.prompt('修改这条偏好', memory.content)?.trim();
+    if (!nextContent || nextContent === memory.content) return;
+
+    try {
+      await updateMemoryContent(memory.id, nextContent);
+      updateAssistantMessage(messageId, (message) => ({
+        ...message,
+        explain: message.explain
+          ? {
+              ...message.explain,
+              memories_used: message.explain.memories_used.map((item) =>
+                item.id === memory.id ? { ...item, content: nextContent } : item,
+              ),
+              evidence: message.explain.evidence.map((item) =>
+                item.id === `memory-${memory.id}` ? { ...item, content: nextContent } : item,
+              ),
+            }
+          : message.explain,
+      }));
+      setMemoryNotice('偏好已修改');
+    } catch (exc) {
+      const message = exc instanceof Error ? exc.message : '修改偏好失败';
+      setError(message);
+    }
+  };
+
   const startNewSession = () => {
     const nextSessionId = createSessionId();
     localStorage.setItem(SESSION_STORAGE_KEY, nextSessionId);
@@ -85,6 +189,7 @@ export default function App() {
           id: message.id,
           role: message.role,
           content: message.content,
+          created_at: message.created_at,
         })),
       );
       setError(null);
@@ -117,15 +222,18 @@ export default function App() {
   };
 
   const handleSubmit = async (content: string) => {
+    const createdAt = nowISO();
     const userMessage: ChatMessage = {
       id: createMessageId(),
       role: 'user',
       content,
+      created_at: createdAt,
     };
     const assistantMessage: ChatMessage = {
       id: createMessageId(),
       role: 'assistant',
       content: '',
+      created_at: createdAt,
     };
 
     setError(null);
@@ -145,6 +253,15 @@ export default function App() {
           if (event.event === 'token') {
             setChatStatus('streaming');
             appendAssistantContent(assistantMessage.id, event.data.content);
+          }
+
+          if (event.event === 'tool_status') {
+            setChatStatus('streaming');
+            mergeToolStatus(assistantMessage.id, event.data);
+          }
+
+          if (event.event === 'explain_done') {
+            mergeExplainState(assistantMessage.id, event.data);
           }
 
           if (event.event === 'done') {
@@ -218,7 +335,13 @@ export default function App() {
           </div>
         </header>
 
-        <ChatWindow messages={messages} status={chatStatus} />
+        <ChatWindow
+          messages={messages}
+          status={chatStatus}
+          onIgnoreMemoryOnce={ignoreMemoryOnce}
+          onPauseMemory={(messageId, memoryId) => void pauseMemoryForFuture(messageId, memoryId)}
+          onEditMemory={(messageId, memory) => void editMemory(messageId, memory)}
+        />
 
         {memoryNotice && <div className="memory-notice">{memoryNotice}</div>}
         {error && <div className="error-banner">{error}</div>}

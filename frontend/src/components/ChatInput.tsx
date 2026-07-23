@@ -1,4 +1,4 @@
-import { FormEvent, useState } from 'react';
+import { FormEvent, useEffect, useRef, useState } from 'react';
 
 type ChatInputProps = {
   disabled: boolean;
@@ -7,6 +7,18 @@ type ChatInputProps = {
 
 export function ChatInput({ disabled, onSubmit }: ChatInputProps) {
   const [value, setValue] = useState('');
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  useEffect(() => {
+    textareaRef.current?.focus();
+  }, []);
+
+  useEffect(() => {
+    const textarea = textareaRef.current;
+    if (!textarea) return;
+    textarea.style.height = 'auto';
+    textarea.style.height = `${textarea.scrollHeight}px`;
+  }, [value]);
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -20,6 +32,7 @@ export function ChatInput({ disabled, onSubmit }: ChatInputProps) {
   return (
     <form className="chat-input" onSubmit={handleSubmit}>
       <textarea
+        ref={textareaRef}
         value={value}
         disabled={disabled}
         rows={1}
