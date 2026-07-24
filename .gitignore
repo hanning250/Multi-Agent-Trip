@@ -8,7 +8,7 @@ __pycache__/
 # Virtual environments
 .venv/
 venv/
-env/
+*.env
 ENV/
 
 # Frontend dependencies
@@ -32,13 +32,11 @@ htmlcov/
 # =========================
 # Environment / secrets
 # =========================
+*.env
 .env
-.env.*
-!.env.example
+!.env
 
-# Config files with API keys (use .example for templates)
-config/agent.yml
-!config/agent.yml.example
+# Config files with API keys (use .env for templates - key configs migrated to .env)
 
 # =========================
 # Logs

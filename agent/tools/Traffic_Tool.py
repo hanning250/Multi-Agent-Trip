@@ -33,7 +33,6 @@ import requests
 from agent.tools.http_retry import request_with_retry
 from agent.tools.tool_health import ToolHealth, register_tool_health
 from langchain_core.tools import tool
-from utils.config_handler import agent_conf
 from utils.logger_handler import logger
 
 
@@ -51,9 +50,8 @@ def _get_train_appcode() -> str | None:
     阿里云市场的 API 认证方式是：在请求头里加 "Authorization: APPCODE {你的AppCode}"。
     这个 AppCode 需要你在阿里云市场购买该 API 后，在控制台找到。
 
-    读取优先级：
-        1. 环境变量 ALIYUN_TRAIN_APPCODE（推荐，防止密钥泄露到代码仓库）。
-        2. agent_conf 配置文件中的 train_api_appcode。
+    读取方式：
+        从系统环境变量 ALIYUN_TRAIN_APPCODE 读取。
 
     返回:
         str | None: 有效的 AppCode 字符串；未配置时返回 None。
@@ -61,11 +59,7 @@ def _get_train_appcode() -> str | None:
     env_appcode = os.getenv("ALIYUN_TRAIN_APPCODE", "").strip()
     if env_appcode:
         return env_appcode
-
-    config_appcode_value = agent_conf.get("train_api_appcode", "")
-    if config_appcode_value is None:
-        return None
-    return config_appcode_value.strip()
+    return None
 
 
 def _normalize_city(city: str, field_name: str) -> str:
@@ -244,7 +238,8 @@ def _request_train_ticket(
         # 查无数据不算异常，直接把原始数据返回（上层会根据 message 决定怎么展示）
         return data
     if is_station_error:
-        raise ValueError(f"站名错误：{message or '请检查城市名称是否正确，不要带\"市\"字'}")
+        station_hint = "请检查城市名称是否正确，不要带'市'字"
+        raise ValueError(f"站名错误：{message or station_hint}")
     # 其他情况：code 不在常见成功码集合里 + 没有数据 + message 也没说成功 => 判定为失败
     if api_code and api_code not in {"0", "1", "200", "0000", "success", "SUCCESS"} and not has_payload and not is_success_message:
         raise ValueError(f"接口返回异常，code={api_code}，message={message or '未知错误'}")

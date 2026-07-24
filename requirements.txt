@@ -35,5 +35,5 @@ rank-bm25==0.2.2
 jieba==0.42.1
 
 # 环境变量加载（.env 文件 → os.environ）
-# 让用户按 .env.example 复制出 .env 填好密钥后即可生效，无需手动 export
+# 让用户按 .env 复制出 .env 填好密钥后即可生效，无需手动 export
 python-dotenv==1.2.2

@@ -2,15 +2,17 @@
 配置文件读取模块
 ================
 
-本模块负责读取项目 config 目录下的 4 个 YAML 格式配置文件：
+本模块负责读取项目 config 目录下的 3 个 YAML 格式配置文件：
     - rag.yml      : RAG（检索增强生成）相关配置
     - chroma.yml   : Chroma 向量数据库相关配置
     - prompts.yml  : 提示词文件路径等配置
-    - agent.yml    : Agent 智能体相关配置
+
+工具类配置（天气、火车票 API Key 等）已经迁移到 .env 环境变量，
+不再使用 YAML 配置文件管理。
 
 使用方法：
     方式一（推荐）：直接导入模块级全局配置字典
-        from utils.config_handler import rag_conf, chroma_conf, agent_conf, prompts_conf
+        from utils.config_handler import rag_conf, chroma_conf, prompts_conf
 
     方式二：调用 load_xxx_config 函数，可传入自定义路径
         from utils.config_handler import load_rag_config
@@ -30,7 +32,7 @@ from utils.path_tool import get_abs_path
 # 【关键：最先加载 .env 文件】
 # 为什么要放在这里（config_handler 模块最开头）？
 #   - 项目里几乎所有模块（model.factory、工具模块、agent_tools）都会
-#     先 import config_handler（为了读 rag_conf / agent_conf）。
+#     先 import config_handler（为了读 rag_conf 等配置）。
 #   - 把 load_dotenv 放在 config_handler 最顶部，就能保证：
 #     任何重组件（RagSummarizeService、ChatOpenAI 工厂、向量库初始化）
 #     在执行 os.getenv() 之前，.env 里的密钥已经注入到 os.environ。
@@ -41,7 +43,7 @@ try:
 except ImportError:  # pragma: no cover - 防御性分支：如果用户忘记装依赖，给出明确提示
     raise ImportError(
         "缺少 python-dotenv 依赖。请先执行 `pip install -r requirements.txt`，"
-        "然后把项目根目录下的 .env.example 复制为 .env 并填入密钥。"
+        "然后把项目根目录下的 .env 复制为 .env 并填入密钥。"
     ) from None
 
 import os as _os
@@ -58,7 +60,7 @@ else:
     _warnings.warn(
         f"未找到 .env 文件（期望路径：{_env_path}）。"
         "如果你是通过系统环境变量直接注入密钥，可以忽略。"
-        "否则请复制 .env.example 为 .env 后再启动。",
+        "否则请复制 .env 为 .env 后再启动。",
         stacklevel=2,
     )
 # 清理临时别名，避免污染 config_handler 的公共命名空间
@@ -109,21 +111,6 @@ def load_prompts_config(config_path: str = get_abs_path("config/prompts.yml"), e
 
     返回值：
         dict: 解析后的 YAML 配置字典，包含各提示词文本文件的存放路径等配置
-    """
-    with open(config_path, "r", encoding=encoding) as f:
-        return yaml.load(f, Loader=yaml.FullLoader)
-
-
-def load_agent_config(config_path: str = get_abs_path("config/agent.yml"), encoding: str = "utf-8"):
-    """
-    加载 Agent 智能体相关配置文件。
-
-    参数说明：
-        config_path (str): 配置文件的路径，默认为项目根目录下的 config/agent.yml
-        encoding (str)   : 读取文件时使用的编码格式，默认使用 UTF-8
-
-    返回值：
-        dict: 解析后的 YAML 配置字典，包含模型选择、工具配置等 Agent 相关参数
     """
     with open(config_path, "r", encoding=encoding) as f:
         return yaml.load(f, Loader=yaml.FullLoader)
@@ -206,9 +193,6 @@ _validate_llm_context_budget(rag_conf)
 
 # Chroma 向量数据库配置
 chroma_conf = load_chroma_config()
-
-# Agent 智能体配置
-agent_conf = load_agent_config()
 
 # 提示词路径配置
 prompts_conf = load_prompts_config()

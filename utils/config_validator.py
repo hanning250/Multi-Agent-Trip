@@ -26,7 +26,7 @@ from __future__ import annotations
 import os
 from dataclasses import dataclass, field
 
-from utils.config_handler import agent_conf, rag_conf
+from utils.config_handler import rag_conf
 
 
 # ---------- 占位符常量：和各工具模块中保持一致，用于判断"用户是不是还没填" ----------
@@ -184,7 +184,7 @@ def _check_llm(result: ConfigValidationResult) -> None:
         result.add_error(
             category,
             "OPENAI_API_KEY",
-            "环境变量未设置或仍为占位符。请在项目根目录复制 .env.example 为 .env，填入从 https://api.kkrich.ltd 获取的 API Key。",
+            "环境变量未设置或仍为占位符。请在项目根目录复制 .env 为 .env，填入从 https://api.kkrich.ltd 获取的 API Key。",
         )
 
     llm_cfg = rag_conf.get("llm") or {}
@@ -209,25 +209,23 @@ def _check_weather(result: ConfigValidationResult) -> None:
     category = "天气"
 
     env_key = os.getenv("WEATHER_API_KEY", "").strip()
-    config_key = str(agent_conf.get("weather_api_key", "")).strip()
-    api_key = env_key or config_key
+    api_key = env_key
 
     env_host = os.getenv("WEATHER_API_HOST", "").strip()
-    config_host = str(agent_conf.get("weather_api_host", "")).strip()
-    api_host = env_host or config_host
+    api_host = env_host
 
     if not api_key or _looks_like_placeholder(api_key, _QWEATHER_PLACEHOLDER_API_KEY):
         result.add_warning(
             category,
             "WEATHER_API_KEY",
-            "和风天气 API Key 未设置。天气查询功能不可用。请在 .env 中填 WEATHER_API_KEY，或在 config/agent.yml 中填 weather_api_key。注册地址：https://dev.qweather.com/",
+            "和风天气 API Key 未设置。天气查询功能不可用。请在 .env 中填 WEATHER_API_KEY。注册地址：https://dev.qweather.com/",
         )
 
     if not api_host or _looks_like_placeholder(api_host, _QWEATHER_PLACEHOLDER_API_HOST):
         result.add_warning(
             category,
             "WEATHER_API_HOST",
-            "和风天气 API Host 未设置。免费版通常是 devapi.qweather.com，付费版是 api.qweather.com。天气查询功能不可用。请在 .env 中填 WEATHER_API_HOST 或在 config/agent.yml 中填 weather_api_host。",
+            "和风天气 API Host 未设置。免费版通常是 devapi.qweather.com，付费版是 api.qweather.com。天气查询功能不可用。请在 .env 中填 WEATHER_API_HOST。",
         )
 
 
@@ -238,14 +236,13 @@ def _check_train(result: ConfigValidationResult) -> None:
     category = "交通"
 
     env_appcode = os.getenv("ALIYUN_TRAIN_APPCODE", "").strip()
-    config_appcode = str(agent_conf.get("train_api_appcode", "")).strip()
-    appcode = env_appcode or config_appcode
+    appcode = env_appcode
 
     if not appcode or _looks_like_placeholder(appcode, "YOUR_ALIYUN_TRAIN_APPCODE_HERE"):
         result.add_warning(
             category,
             "ALIYUN_TRAIN_APPCODE",
-            "火车票查询 AppCode 未设置。交通查询功能不可用。请在阿里云 API 市场购买「火车票查询」服务后，把 AppCode 填入 .env 的 ALIYUN_TRAIN_APPCODE，或写在 config/agent.yml 的 train_api_appcode 字段。",
+            "火车票查询 AppCode 未设置。交通查询功能不可用。请在阿里云 API 市场购买「火车票查询」服务后，把 AppCode 填入 .env 的 ALIYUN_TRAIN_APPCODE。",
         )
 
 

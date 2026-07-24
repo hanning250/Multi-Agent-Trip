@@ -1,6 +1,0 @@
-#天气API key
-weather_api_key: your_qweather_api_key_here
-#天气API host
-weather_api_host: your_qweather_api_host_here
-#阿里云火车高铁API appcode
-train_api_appcode: your_train_api_appcode_here

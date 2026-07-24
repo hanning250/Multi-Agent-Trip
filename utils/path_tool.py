@@ -85,9 +85,9 @@ def get_abs_path(relative_path: str) -> str:
         str: 拼接完成的绝对路径
 
     使用示例：
-        >>> get_abs_path("config/agent.yml")
-        'C:\\Users\\xxx\\project\\config\\agent.yml'  （Windows 下）
-        '/home/user/project/config/agent.yml'           （Linux 下）
+        >>> get_abs_path("config/rag.yml")
+        'C:\\Users\\xxx\\project\\config\\rag.yml'  （Windows 下）
+        '/home/user/project/config/rag.yml'           （Linux 下）
     """
     # 先获取项目根目录的绝对路径
     project_root = get_project_root()
@@ -101,6 +101,6 @@ def get_abs_path(relative_path: str) -> str:
 # 当直接运行本文件时，打印一个示例路径，验证函数是否正常工作
 # 运行方式：在项目根目录下执行 `python -m utils.path_tool`
 if __name__ == '__main__':
-    # 打印配置文件 agent.yml 的绝对路径
+    # 打印配置文件 rag.yml 的绝对路径
     # 如果你看到完整的绝对路径而不是报错，说明本模块工作正常
-    print(get_abs_path("config/agent.yml"))
+    print(get_abs_path("config/rag.yml"))

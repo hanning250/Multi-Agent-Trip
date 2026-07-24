@@ -14,9 +14,7 @@
 API 密钥与 Host 的获取方式：
     - 开发者需要先到 https://dev.qweather.com/ 注册账号，创建项目，获取 API Key。
     - 免费用户和付费用户使用的 API Host 不同，需要到控制台查看自己的 Host。
-    - 本模块支持两种配置方式（优先级从高到低）：
-        (1) 环境变量：WEATHER_API_KEY、WEATHER_API_HOST
-        (2) 配置文件：agent_conf 中的 weather_api_key、weather_api_host
+    - 本模块通过环境变量读取配置：WEATHER_API_KEY、WEATHER_API_HOST
 """
 
 import os
@@ -25,11 +23,10 @@ import requests
 from agent.tools.http_retry import request_with_retry
 from agent.tools.tool_health import ToolHealth, register_tool_health
 from langchain_core.tools import tool
-from utils.config_handler import agent_conf
 from utils.logger_handler import logger
 
 
-# 占位符常量：用来和配置文件里读取到的值进行比较，
+# 占位符常量：用来和环境变量里读取到的值进行比较，
 # 如果用户还没改配置，值仍然等于这个占位符，就视为"未配置"。
 QWEATHER_PLACEHOLDER_API_KEY = "YOUR_QWEATHER_API_KEY"
 QWEATHER_PLACEHOLDER_API_HOST = "YOUR_QWEATHER_API_HOST"
@@ -42,24 +39,16 @@ def _get_qweather_api_key() -> str | None:
     函数名前面的下划线 `_` 是 Python 约定俗成的"内部函数"标记，表示：
     这个函数只在本模块内部使用，其他模块不要直接 import 它。
 
-    读取优先级：
-        1. 先读环境变量 WEATHER_API_KEY（推荐用于生产环境，避免密钥写进代码仓库）。
-        2. 如果环境变量没有，再读 agent_conf 配置文件中的 weather_api_key。
-        3. 如果读到的值还是占位符字符串，视为未配置，返回 None。
+    读取方式：
+        从系统环境变量 WEATHER_API_KEY 读取。
 
     返回:
         str | None: 有效的 API Key 字符串；如果未配置或配置无效，返回 None。
     """
     # 从系统环境变量读取，strip() 去掉首尾多余的空格和换行
     env_api_key = os.getenv("WEATHER_API_KEY", "").strip()
-    if env_api_key:
+    if env_api_key and env_api_key != QWEATHER_PLACEHOLDER_API_KEY:
         return env_api_key
-
-    # 环境变量没有，从项目配置文件读取
-    config_api_key = str(agent_conf.get("weather_api_key", "")).strip()
-    # 这里额外检查"是否还是占位符字符串"，防止用户复制了示例配置但忘记填真实值
-    if config_api_key and config_api_key != QWEATHER_PLACEHOLDER_API_KEY:
-        return config_api_key
 
     # 两种方式都没拿到有效 key，返回 None
     return None
@@ -75,20 +64,17 @@ def _get_qweather_api_host() -> str:
         - 付费版：api.qweather.com
         用户需要从控制台查到自己对应的 Host 填进来。
 
-    读取优先级同 _get_qweather_api_key：先环境变量，后配置文件。
+    读取方式：
+        从系统环境变量 WEATHER_API_HOST 读取。
 
     返回:
         str: 去掉末尾斜杠后的 Host 字符串（如 "devapi.qweather.com"）。
              未配置时返回空字符串 ""。
     """
     env_host = os.getenv("WEATHER_API_HOST", "").strip()
-    if env_host:
+    if env_host and env_host != QWEATHER_PLACEHOLDER_API_HOST:
         # rstrip("/") 去掉末尾多余的斜杠，避免后面拼接 URL 时出现 "//" 的情况
         return env_host.rstrip("/")
-
-    config_host = str(agent_conf.get("weather_api_host", "")).strip()
-    if config_host and config_host != QWEATHER_PLACEHOLDER_API_HOST:
-        return config_host.rstrip("/")
 
     return ""
 
