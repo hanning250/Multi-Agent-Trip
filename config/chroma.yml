@@ -2,10 +2,16 @@ collection_name : agent
 persist_directory : chroma_db
 k :  3
 data_path : data
-md5_hex_store : md5.txt
+# RAG 文档注册表 SQLite 路径（存放 content_hash / 分片版本 / embedding 版本等信息）
+registry_db_path : data/rag_document_registry.sqlite3
 allow_knowledge_file_type : ["txt","pdf"]
 
 chunk_size : 200
 chunk_overlap : 20
 separators : ["\n\n","。",".","?","？","!"," ",""]
+
+# 解析器版本号：修改 PDF/TXT 加载逻辑时同步升级
+parser_version : "1.0"
+# embedding 版本号：更换 embedding 计算方式时同步升级
+embedding_version : "1.0"
 

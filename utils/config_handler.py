@@ -104,6 +104,69 @@ def load_agent_config(config_path: str = get_abs_path("config/agent.yml"), encod
 # RAG 检索增强生成配置
 rag_conf = load_rag_config()
 
+
+def _validate_llm_context_budget(conf: dict) -> None:
+    """
+    校验 LLM 上下文窗口预算是否安全（修复 P2：让 llm.context_window 真正参与约束）。
+
+    校验公式：
+        rag.max_context_tokens + llm.max_output_tokens + RESERVED_PROMPT_TOKENS < llm.context_window
+
+    各部分含义：
+        - rag.max_context_tokens  : RAG 参考资料占用的 token 预算
+        - llm.max_output_tokens   : LLM 输出占用的 token 预算
+        - RESERVED_PROMPT_TOKENS  : 系统提示词 + 用户输入 + 历史消息的保守预留（约 2000 tokens）
+        - llm.context_window      : 模型上下文窗口总上限
+
+    为什么要在加载配置时就校验（fail-fast）：
+        超窗问题通常在运行时才会以「LLM 返回 400 / 截断输出」的形式暴露，定位成本高。
+        在 import 阶段就做静态校验，不合法直接抛出错误，能避免上线后才发现问题。
+
+    参数:
+        conf (dict): 已经加载好的 rag_conf 配置字典
+    """
+    import warnings
+
+    # 保守预留 token：系统提示词 + 用户问题 + 少量对话历史
+    # 不写死在 yml 中是因为它与模型/业务强相关，且初学者一般不需要改
+    RESERVED_PROMPT_TOKENS = 2000
+
+    # 若配置中缺少新字段（旧配置兼容），直接跳过校验，不影响已有代码
+    llm_cfg = conf.get("llm") or {}
+    rag_cfg = conf.get("rag") or {}
+    context_window = llm_cfg.get("context_window")
+    max_output_tokens = llm_cfg.get("max_output_tokens")
+    max_context_tokens = rag_cfg.get("max_context_tokens")
+
+    if context_window is None or max_output_tokens is None or max_context_tokens is None:
+        return
+
+    # 计算当前配置合计占用
+    total_budget = int(max_context_tokens) + int(max_output_tokens) + RESERVED_PROMPT_TOKENS
+    if total_budget >= int(context_window):
+        raise ValueError(
+            "[RAG预算校验失败] LLM 上下文窗口不足：\n"
+            f"  - llm.context_window      = {context_window} tokens\n"
+            f"  - rag.max_context_tokens  = {max_context_tokens} tokens（RAG参考资料）\n"
+            f"  - llm.max_output_tokens   = {max_output_tokens} tokens（模型输出）\n"
+            f"  - reserved_prompt_tokens  = {RESERVED_PROMPT_TOKENS} tokens（系统提示+用户输入预留）\n"
+            f"  - 合计                    = {total_budget} tokens\n"
+            f"  请调小 rag.max_context_tokens 或 llm.max_output_tokens，"
+            f"保证 合计 < context_window。推荐：max_context_tokens ≤ context_window * 0.6"
+        )
+
+    # 如果预算占比过高（>75%），只打告警不抛错，给后续 hybrid recall / rerank 留出冗余
+    if total_budget >= int(context_window) * 0.75:
+        warnings.warn(
+            f"[RAG预算告警] 上下文窗口占用率较高："
+            f"{total_budget}/{context_window} tokens（{total_budget/int(context_window)*100:.1f}%），"
+            f"后续若要增加 hybrid recall / rerank 的上下文，请适当调小 rag.max_context_tokens。"
+        )
+
+
+# 在 rag_conf 加载完成后立即执行上下文预算校验（fail-fast）
+_validate_llm_context_budget(rag_conf)
+
 # Chroma 向量数据库配置
 chroma_conf = load_chroma_config()
 

@@ -72,16 +72,36 @@ class ChatModelFactory(BaseModelFactory):
             - api_key:     API 密钥，从系统环境变量 OPENAI_API_KEY 中读取
             - base_url:    API 服务地址，使用自定义的 kkrich 代理地址
             - streaming:   是否开启流式输出（True=逐字返回，体验更好）
+            - max_tokens:  模型输出的最大 token 数（从 llm.max_output_tokens 读取，防止输出过长）
+
+        兼容旧配置逻辑：
+            如果配置文件中没有 llm 字段或 llm.max_output_tokens 未设置，
+            则不传入 max_tokens 参数，按原有逻辑运行（不限制输出 token）。
 
         返回:
             ChatOpenAI: 初始化好的聊天模型实例
         """
-        return ChatOpenAI(
-            model=rag_conf["chat_model_name"],       # 模型名称，从配置读取
-            api_key=os.environ.get("OPENAI_API_KEY"),  # 从环境变量获取 API Key（更安全，不硬编码）
-            base_url=DEFAULT_OPENAI_BASE_URL,       # 使用自定义的 kkrich 代理地址
-            streaming=True,                          # 开启流式输出，对话时可以逐字显示
-        )
+        # 从配置中读取 LLM 相关参数（支持嵌套字典 llm 结构）
+        # 先尝试从新结构 llm.model_name 读取，读不到则回退到旧字段 chat_model_name
+        llm_config = rag_conf.get("llm", {})
+        model_name = llm_config.get("model_name") or rag_conf.get("chat_model_name")
+
+        # 构建 ChatOpenAI 的参数字典
+        chat_kwargs = {
+            "model": model_name,
+            "api_key": os.environ.get("OPENAI_API_KEY"),
+            "base_url": DEFAULT_OPENAI_BASE_URL,
+            "streaming": True,
+        }
+
+        # 尝试读取输出 token 限制（max_output_tokens）
+        # 若配置中存在有效值，则追加到参数字典中
+        max_output_tokens = llm_config.get("max_output_tokens")
+        if max_output_tokens is not None and max_output_tokens > 0:
+            chat_kwargs["max_tokens"] = max_output_tokens
+
+        # 把字典拆包成关键字参数传入 ChatOpenAI 构造函数
+        return ChatOpenAI(**chat_kwargs)
 
 
 class EmbeddingsFactory(BaseModelFactory):

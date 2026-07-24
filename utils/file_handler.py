@@ -3,7 +3,7 @@
 ================
 
 本模块封装了项目中常用的文件处理相关工具函数，主要包括：
-    - get_file_md5_hex         : 分块读取文件并计算 MD5 哈希值（用于知识库文件去重）
+    - get_file_sha256_hex     : 分块读取文件并计算 SHA-256 哈希值（用于知识库文件去重和文档注册）
     - listdir_with_allowed_type: 列出指定目录下特定后缀类型的所有文件
     - pdf_loader               : 使用 LangChain 的 PyPDFLoader 加载 PDF 文件为 Document 列表
     - txt_loader               : 使用 LangChain 的 TextLoader 加载 TXT 文本文件为 Document 列表
@@ -11,13 +11,14 @@
 应用场景：
     在构建 RAG 知识库时，需要：
     1. 扫描目录下所有的 PDF/TXT 文档（使用 listdir_with_allowed_type）
-    2. 计算文件 MD5 判断文件是否已入库、避免重复添加（使用 get_file_md5_hex）
+    2. 计算文件 SHA-256 判断文件内容是否变化、避免重复添加（使用 get_file_sha256_hex）
     3. 将文档内容加载为 LangChain 可处理的 Document 对象（使用 pdf_loader / txt_loader）
 """
 
 # os 模块：提供文件路径、文件存在性判断等操作系统相关功能
 # hashlib 模块：提供 MD5、SHA 等哈希（摘要）算法实现
-import os, hashlib
+import hashlib
+import os
 
 # 导入项目中统一的日志记录器，用于输出错误/调试信息
 from utils.logger_handler import logger
@@ -30,70 +31,70 @@ from langchain_core.documents import Document
 from langchain_community.document_loaders import PyPDFLoader, TextLoader
 
 
-def get_file_md5_hex(filepath: str):
+def get_file_sha256_hex(filepath: str):
     """
-    计算指定文件的 MD5 哈希值，并以十六进制字符串形式返回。
+    计算指定文件的 SHA-256 哈希值，并以十六进制字符串形式返回。
 
-    为什么需要 MD5？
-        在知识库系统中，同一个文件可能被用户重复上传。
-        通过计算文件内容的 MD5 值，可以唯一标识一个文件的内容：
-        - 两个不同路径但内容相同的文件，MD5 值相同 → 视为重复文件
-        - 文件内容稍有修改，MD5 值就会完全不同 → 可判断文件是否已更新
+    为什么使用 SHA-256 而不是 MD5？
+        - MD5 已被证明存在碰撞漏洞（不同内容可能算出相同 MD5），不适合用于内容校验
+        - SHA-256 是目前行业推荐的安全哈希算法，输出 64 位十六进制，碰撞概率可以忽略
+        在知识库系统中，通过 SHA-256 可以唯一标识一个文件的内容：
+        - 两个不同路径但内容相同的文件，SHA-256 相同 → 视为重复文件
+        - 文件内容稍有修改，SHA-256 就会完全不同 → 可判断文件是否已更新
 
     为什么采用分块读取（而不是一次性读入内存）？
         如果直接 `f.read()` 一次性读入整个文件：
         - 处理 GB 级的大文件时，会占用大量内存，甚至导致程序崩溃（OOM）
         - 分块读取每次只加载一小块数据，内存占用恒定（本函数使用 4KB 分块）
-        对于 MD5 这种流式哈希算法，update() 方法支持增量更新，最终结果与一次性读取完全一致。
+        对于 SHA-256 这种流式哈希算法，update() 方法支持增量更新，最终结果与一次性读取完全一致。
 
     参数说明：
-        filepath (str): 要计算 MD5 的文件的完整路径
+        filepath (str): 要计算 SHA-256 的文件的完整路径
 
     返回值：
-        str  : 32 位十六进制 MD5 字符串（例如："d41d8cd98f00b204e9800998ecf8427e"）
+        str  : 64 位十六进制 SHA-256 字符串（小写）
         None : 文件不存在、路径不是文件、或读取过程中发生异常时返回
     """
     # ========== 第一步：参数校验 ==========
     # 判断文件路径是否真实存在
     if not os.path.exists(filepath):
-        logger.error(f"[MD5计算]文件{filepath}不存在")
+        logger.error(f"[SHA256计算]文件{filepath}不存在")
         return
     # 判断路径是否为文件（而不是目录/快捷方式等）
     if not os.path.isfile(filepath):
-        logger.error(f"[MD5计算]路径{filepath}不是文件")
+        logger.error(f"[SHA256计算]路径{filepath}不是文件")
         return
 
-    # ========== 第二步：初始化 MD5 对象 ==========
-    # hashlib.md5() 创建一个 MD5 哈希计算器实例
-    md5_obj = hashlib.md5()
+    # ========== 第二步：初始化 SHA-256 对象 ==========
+    # hashlib.sha256() 创建一个 SHA-256 哈希计算器实例
+    sha256_obj = hashlib.sha256()
     # 每块读取 4KB = 4096 字节
     # 为什么是 4KB？这是磁盘文件系统的常见块大小，读写效率较高；同时大小适中，内存占用极低
     chunk_size = 4096
 
     try:
-        # ========== 第三步：分块读取并更新 MD5 ==========
+        # ========== 第三步：分块读取并更新 SHA-256 ==========
         # 注意：必须以二进制模式 "rb" 打开文件
         #       如果用文本模式 "r" 打开，换行符等会被 Python 自动转换，
-        #       导致读取到的内容与文件实际字节不一致，MD5 计算结果就会出错。
+        #       导致读取到的内容与文件实际字节不一致，SHA-256 计算结果就会出错。
         with open(filepath, "rb") as f:
             # 使用海象运算符 := 边读取边赋值
             # f.read(chunk_size) 读取最多 chunk_size 字节
             #   - 读到数据时，chunk 不为空，while 条件为 True，进入循环
             #   - 读到文件末尾时，返回空字节串 b""，while 条件为 False，循环结束
             while chunk := f.read(chunk_size):
-                # 将当前分块的数据喂给 MD5 计算器（增量更新哈希值）
-                md5_obj.update(chunk)
+                # 将当前分块的数据喂给 SHA-256 计算器（增量更新哈希值）
+                sha256_obj.update(chunk)
 
-        # ========== 第四步：获取最终的 MD5 十六进制字符串 ==========
-        # hexdigest() 返回小写的 32 位十六进制字符串（例如："098f6bcd4621d373cade4e832627b4f6"）
-        md5_hex = md5_obj.hexdigest()
-        return md5_hex
+        # ========== 第四步：获取最终的 SHA-256 十六进制字符串 ==========
+        # hexdigest() 返回小写的 64 位十六进制字符串
+        sha256_hex = sha256_obj.hexdigest()
+        return sha256_hex
     except Exception as e:
         # 捕获读取过程中的所有异常（例如文件被占用、权限不足等）
         # 记录错误日志并返回 None，避免整个程序崩溃
-        logger.error(f"计算文件{filepath}md5失败，{str(e)}")
+        logger.error(f"计算文件{filepath}sha256失败，{str(e)}")
         return None
-
 
 def listdir_with_allowed_type(path: str, allowed_types: tuple[str]):
     """
@@ -106,7 +107,7 @@ def listdir_with_allowed_type(path: str, allowed_types: tuple[str]):
 
     返回值：
         tuple[str]: 符合条件的文件完整路径组成的元组（例如：("C:/a.pdf", "C:/b.txt")）
-                    如果传入的 path 不是目录，则返回 allowed_types 本身（原有逻辑保持不变）
+                    如果传入的 path 不是目录，则返回空元组。
 
     使用示例：
         pdf_and_txt = listdir_with_allowed_type("./docs", (".pdf", ".txt"))
@@ -117,8 +118,7 @@ def listdir_with_allowed_type(path: str, allowed_types: tuple[str]):
     # 参数校验：判断给定路径是否为一个有效的目录
     if not os.path.isdir(path):
         logger.error(f"[lisdir_with_allowed_type]{path}不是文件夹")
-        # 注意：这里返回的是 allowed_types，这是原代码的逻辑，保持不变
-        return allowed_types
+        return tuple()
 
     # 遍历目录下的每一项（文件和子目录都会被列出）
     for f in os.listdir(path):

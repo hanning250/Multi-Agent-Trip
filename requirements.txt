@@ -27,3 +27,9 @@ httpx==0.27.2
 
 # External API calls (weather & train)
 requests==2.34.2
+
+# Hybrid Recall + Rerank（混合检索与重排）
+# rank-bm25：BM25 关键词倒排打分算法（工业界经典实现，Python 版）
+# jieba     ：中文分词器，BM25 对中文做倒排前需要先分词；对旅行场景的地名/景点名识别友好
+rank-bm25==0.2.2
+jieba==0.42.1
