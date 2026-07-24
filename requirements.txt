@@ -33,3 +33,7 @@ requests==2.34.2
 # jieba     ：中文分词器，BM25 对中文做倒排前需要先分词；对旅行场景的地名/景点名识别友好
 rank-bm25==0.2.2
 jieba==0.42.1
+
+# 环境变量加载（.env 文件 → os.environ）
+# 让用户按 .env.example 复制出 .env 填好密钥后即可生效，无需手动 export
+python-dotenv==1.2.2

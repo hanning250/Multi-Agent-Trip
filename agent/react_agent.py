@@ -132,6 +132,7 @@ class ReactAgent:
                 latest_message = chunk["messages"][-1]
 
                 if isinstance(latest_message, AIMessage):
+                    has_tool_calls = bool(latest_message.tool_calls)
                     for tool_call in latest_message.tool_calls or []:
                         call_id = str(tool_call.get("id") or "")
                         tool_name = str(tool_call.get("name") or "")
@@ -149,7 +150,14 @@ class ReactAgent:
                             },
                         }
 
-                    if latest_message.content:
+                    # 关键：收紧输出协议 —— 禁止把 Agent 的思考过程暴露给前端
+                    # 判断依据：
+                    #   - 有 tool_calls 时：AIMessage.content 通常是模型的内部推理文字
+                    #     （例如"用户问了北京天气，我需要先调用 get_weather 工具"这一类思考），
+                    #     这部分只给前端 tool_status 事件，思考文字本身直接丢弃。
+                    #   - 没有 tool_calls 时：content 才是模型整理好的最终回答，
+                    #     正常以 token 事件流式推给前端做打字机展示。
+                    if latest_message.content and not has_tool_calls:
                         yield {
                             "event": "token",
                             "data": {"content": latest_message.content.strip() + "\n"},
@@ -178,6 +186,9 @@ class ReactAgent:
     def execute_stream(self, query: str, thread_id: str, memory_context: str = ""):
         """
         流式执行 Agent 并逐段返回 LLM 输出的文字（用于前端打字机效果）。
+
+        注意：与 execute_stream_events 一样遵循「收紧输出协议」——
+        有 tool_calls 的 AIMessage（思考过程）不输出文字，只在最终整理回答时才吐出 token。
         """
         input_dict, config, trace_id = self._base_input_and_config(query, thread_id, memory_context)
         logger.info("[Agent请求] 链路ID=%s｜会话ID=%s｜开始处理", trace_id, thread_id)
@@ -190,7 +201,9 @@ class ReactAgent:
             ):
                 latest_message = chunk["messages"][-1]
                 if isinstance(latest_message, AIMessage) and latest_message.content:
-                    yield latest_message.content.strip() + "\n"
+                    has_tool_calls = bool(latest_message.tool_calls)
+                    if not has_tool_calls:
+                        yield latest_message.content.strip() + "\n"
         finally:
             logger.info("[Agent请求] 链路ID=%s｜会话ID=%s｜处理结束", trace_id, thread_id)
 

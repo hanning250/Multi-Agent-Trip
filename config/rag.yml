@@ -77,7 +77,7 @@ rerank:
   # 如需换回通用模型，可填 bge-reranker-v2-m3（北京智源 BAAI 开源）。
   model: qwen3-rerank
   # Rerank API 返回的 top_n（内部再次裁剪，≤ retrieval.final_top_k 即可）
-  top_k: 6
+  top_k: 30
   # 相关性最小阈值：ScoreGuard 会过滤掉 rerank_score < min_score 的候选
   # 起步值建议：
   #   qwen3-rerank（中文原生）  : 0.30 起步，打分普遍比 bge 系列高 0.03~0.08

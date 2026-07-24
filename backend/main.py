@@ -11,7 +11,9 @@
 from __future__ import annotations
 
 import json
+import sys
 from collections.abc import Iterator
+from datetime import datetime, timezone
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -22,12 +24,51 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from agent.react_agent import ReactAgent
-from conversation.service import ConversationService
-from memory.identity import resolve_conversation_identity
-from memory.service import MemoryService
-from memory.types import MemoryRecord
+# ============================================================
+# 【关键：先配置校验，再导入任何重组件】
+# ============================================================
+# 顺序很重要：
+#   1. config_handler 被 config_validator 间接导入时 → 最先执行 load_dotenv(.env)
+#   2. config_validator.validate_all_configs() → 读 os.environ 做静态校验
+#   3. 只有校验通过（LLM 必需项未缺失），才继续往下 import ReactAgent / MemoryService
+#      等重组件，避免在 import 阶段就因为缺配置崩溃
+# ============================================================
+from utils.config_validator import validate_all_configs
 from utils.logger_handler import logger
+
+# ---------- 步骤 1：启动配置校验（fail-fast：LLM 缺配置直接 sys.exit） ----------
+_startup_validation = validate_all_configs()
+logger.info(
+    "[启动校验] 执行配置校验：%d 错误 / %d 警告",
+    _startup_validation.error_count,
+    _startup_validation.warning_count,
+)
+if not _startup_validation.ok:
+    logger.error(
+        "[启动校验] 存在 error 级配置问题，打印完整报告后退出：\n%s",
+        _startup_validation.report(),
+    )
+    print(_startup_validation.report(), file=sys.stderr)
+    sys.exit(1)
+if _startup_validation.warning_count > 0:
+    logger.warning(
+        "[启动校验] 存在 warning 级配置问题（不阻断启动，部分工具可能不可用）：\n%s",
+        _startup_validation.report(),
+    )
+else:
+    logger.info("[启动校验] 配置校验全部通过 ✅")
+
+_SERVICE_STARTED_AT = datetime.now(timezone.utc).isoformat()
+
+# ---------- 步骤 2：校验通过后，再导入重组件 ----------
+# ReactAgent → agent_tools → RagSummarizeService（懒加载）、model.factory（模块级单例）
+# MemoryService / ConversationService 都是在 get_xxx() 时才真正做初始化
+from agent.react_agent import ReactAgent  # noqa: E402  (故意延迟导入)
+from agent.tools.tool_health import check_all_tool_health  # noqa: E402
+from conversation.service import ConversationService  # noqa: E402
+from memory.identity import resolve_conversation_identity  # noqa: E402
+from memory.service import MemoryService  # noqa: E402
+from memory.types import MemoryRecord  # noqa: E402
 
 
 class ChatRequest(BaseModel):
@@ -51,8 +92,25 @@ class HealthResponse(BaseModel):
     """
     健康检查接口的返回数据格式
     用于前端或运维人员快速判断后端服务是否正常启动
+
+    字段说明：
+        status         : 服务整体状态，ok=可正常接收请求，degraded=部分工具不可用但仍可聊天
+        config         : 配置校验结果（是否缺少 API Key 等）
+        tools          : 各工具本地健康状态（RAG/天气/交通等是否初始化完成）
+        started_at     : 服务启动时间（ISO 格式）
     """
-    status: Literal["ok"]
+    status: Literal["ok", "degraded"]
+    config: dict[str, object]
+    tools: list[dict[str, object]]
+    started_at: str
+
+
+class ToolHealthResponse(BaseModel):
+    """
+    工具健康检查接口的返回格式（单独暴露，便于监控工具只扫工具这一项）。
+    """
+    ok: bool
+    items: list[dict[str, object]]
 
 
 @lru_cache(maxsize=1)
@@ -221,31 +279,6 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
                 "user_id": identity.user_id,
             },
         )
-        yield sse_event(
-            "timeline_step",
-            {
-                "id": "understand",
-                "title": "理解需求",
-                "detail": "已识别您的出行规划需求",
-                "status": "done",
-            },
-        )
-        if used_memory_records:
-            yield sse_event(
-                "memories_used",
-                {
-                    "items": [memory_to_explain_item(record) for record in used_memory_records],
-                },
-            )
-            yield sse_event(
-                "timeline_step",
-                {
-                    "id": "memory",
-                    "title": "结合偏好",
-                    "detail": f"使用了 {len(used_memory_records)} 条相关历史偏好",
-                    "status": "done",
-                },
-            )
 
         for agent_event in get_agent().execute_stream_events(
             request.message,
@@ -337,8 +370,8 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
 # ==================== FastAPI 应用初始化 ====================
 app = FastAPI(
     title="旅行者 Agent API",
-    description="基于 FastAPI 暴露 LangGraph ReAct Agent 的聊天接口",
-    version="0.1.0",
+    description="基于 FastAPI 暴露 LangGraph ReAct Agent 的聊天接口（含配置校验 + 工具健康状态）",
+    version="0.2.0",
 )
 
 # 添加 CORS（跨域）中间件
@@ -383,10 +416,42 @@ if FRONTEND_DIST.exists():
 @app.get("/api/health", response_model=HealthResponse)
 def health() -> HealthResponse:
     """
-    健康检查接口
-    用法：浏览器直接访问 http://后端地址/api/health，如果返回 {"status":"ok"} 就说明服务正常
+    健康检查接口（已扩展为聚合接口）
+
+    返回三大块信息：
+        1. status  : 整体服务状态，ok=所有工具健康，degraded=部分工具异常但聊天仍可用
+        2. config  : 启动时配置校验结果（LLM/天气/交通/RAG 四组，含 error/warning 列表）
+        3. tools   : 各工具本地健康快照（是否初始化、配置是否存在）
+        4. started_at : 服务启动时间，用于判断是否经历了重启
+
+    用法：
+        - 浏览器直接访问 http://后端地址/api/health 查看完整报告
+        - 运维监控脚本可通过 status!="ok" 触发告警
     """
-    return HealthResponse(status="ok")
+    tool_items = [item.to_dict() for item in check_all_tool_health()]
+    all_tools_ok = all(item.get("ok", False) for item in tool_items)
+    config_ok = _startup_validation.ok
+    overall: Literal["ok", "degraded"] = "ok" if (config_ok and all_tools_ok) else "degraded"
+    return HealthResponse(
+        status=overall,
+        config=_startup_validation.to_dict(),
+        tools=tool_items,
+        started_at=_SERVICE_STARTED_AT,
+    )
+
+
+@app.get("/api/tools/health", response_model=ToolHealthResponse)
+def tools_health() -> ToolHealthResponse:
+    """
+    工具健康检查独立接口（轻量版，便于监控系统只关心工具可用性时调用）
+
+    返回：
+        ok    : 所有注册工具都健康时为 True，有任一工具异常为 False
+        items : 每个工具的详细检查结果（tool 名称 / ok 布尔值 / message 说明）
+    """
+    tool_items = [item.to_dict() for item in check_all_tool_health()]
+    all_ok = all(item.get("ok", False) for item in tool_items)
+    return ToolHealthResponse(ok=all_ok, items=tool_items)
 
 
 @app.post("/api/chat/stream")

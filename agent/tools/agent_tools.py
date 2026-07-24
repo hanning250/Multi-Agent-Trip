@@ -22,14 +22,33 @@ from agent.tools.Weather_Tool import get_weather
 from agent.tools.tool_health import ToolHealth, check_all_tool_health, register_tool_health
 
 
-# 实例化 RAG 服务对象：这里在模块加载时就创建好一个实例，
-# 避免每次调用工具都重新初始化（重复加载 embedding 模型、连接向量库等操作很耗时）。
-rag = RagSummarizeService()
+# 【懒加载 RAG 服务】
+# 为什么不在模块级直接 rag = RagSummarizeService() 了？
+#   - 旧写法：只要有人 `import agent.tools.agent_tools`，就会立刻加载嵌入模型、
+#     连接 Chroma 向量库、初始化 HybridRetriever…整个过程可能要几秒到十几秒。
+#   - 新写法：只有在第一次调用 rag_summarize 工具时才真正创建实例，
+#     这样「启动配置校验」就可以在任何重组件初始化之前跑起来。
+_rag_instance: RagSummarizeService | None = None
+
+
+def _get_rag() -> RagSummarizeService:
+    """
+    获取 RAG 服务单例（懒初始化）。
+
+    首次调用会创建 RagSummarizeService 实例并缓存在模块级变量中；
+    后续调用直接返回同一实例，避免重复加载向量库。
+    """
+    global _rag_instance
+    if _rag_instance is None:
+        _rag_instance = RagSummarizeService()
+    return _rag_instance
 
 
 def _check_rag_health() -> ToolHealth:
-    if rag is None:
-        return ToolHealth(tool="rag_summarize", ok=False, message="RAG 服务未初始化")
+    # 健康检查只做"低成本判断"：如果懒实例已经创建，就认为 RAG 初始化 OK；
+    # 如果还没创建，则按"配置已就绪、待首次调用时初始化"处理，不报错。
+    if _rag_instance is None:
+        return ToolHealth(tool="rag_summarize", ok=True, message="RAG 服务待首次调用时懒初始化")
     return ToolHealth(tool="rag_summarize", ok=True, message="RAG 服务已初始化")
 
 
@@ -79,9 +98,9 @@ def rag_summarize(query: str) -> str:
         str: 大模型根据检索到的相关资料整理出来的摘要回答。
              如果知识库中没有相关内容，通常会返回"未找到相关资料"之类的提示。
     """
-    # 直接调用底层 RAG 服务实例的 rag_summarize 方法
+    # 调用懒加载的 RAG 服务实例：第一次调用时会真正初始化向量库/嵌入模型
     # 这里只做薄封装，不修改逻辑，让 Agent 工具层保持简单
-    return rag.rag_summarize(query)
+    return _get_rag().rag_summarize(query)
 
 
 @tool

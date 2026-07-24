@@ -2,8 +2,6 @@ import type { CapabilityItem, EvidenceItem, TimelineStep, ToolStatusItem, UsedMe
 
 export type StreamEvent =
   | { event: 'start'; data: { session_id?: string | null; user_id?: string | null } }
-  | { event: 'timeline_step'; data: TimelineStep }
-  | { event: 'memories_used'; data: { items: UsedMemoryItem[] } }
   | { event: 'tool_status'; data: ToolStatusItem }
   | { event: 'token'; data: { content: string } }
   | {
@@ -39,8 +37,6 @@ const parseSseBlock = (block: string): StreamEvent | null => {
   const data = JSON.parse(dataLine.replace('data: ', ''));
 
   if (event === 'start') return { event, data };
-  if (event === 'timeline_step') return { event, data };
-  if (event === 'memories_used') return { event, data };
   if (event === 'tool_status') return { event, data };
   if (event === 'token') return { event, data };
   if (event === 'explain_done') return { event, data };

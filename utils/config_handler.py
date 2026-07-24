@@ -27,6 +27,43 @@ import yaml
 # （避免因当前工作目录不同导致找不到配置文件的问题）
 from utils.path_tool import get_abs_path
 
+# 【关键：最先加载 .env 文件】
+# 为什么要放在这里（config_handler 模块最开头）？
+#   - 项目里几乎所有模块（model.factory、工具模块、agent_tools）都会
+#     先 import config_handler（为了读 rag_conf / agent_conf）。
+#   - 把 load_dotenv 放在 config_handler 最顶部，就能保证：
+#     任何重组件（RagSummarizeService、ChatOpenAI 工厂、向量库初始化）
+#     在执行 os.getenv() 之前，.env 里的密钥已经注入到 os.environ。
+#   - override=False 表示：如果系统环境已经设置了同名变量（例如 CI/CD 中注入），
+#     优先用系统环境的值，不被 .env 覆盖。这是 dotenv 的业界默认行为。
+try:
+    from dotenv import load_dotenv
+except ImportError:  # pragma: no cover - 防御性分支：如果用户忘记装依赖，给出明确提示
+    raise ImportError(
+        "缺少 python-dotenv 依赖。请先执行 `pip install -r requirements.txt`，"
+        "然后把项目根目录下的 .env.example 复制为 .env 并填入密钥。"
+    ) from None
+
+import os as _os
+from pathlib import Path as _Path
+
+_PROJECT_ROOT = _Path(__file__).resolve().parents[1]  # utils/.. = 项目根
+_env_path = _PROJECT_ROOT / ".env"
+if _env_path.exists():
+    load_dotenv(dotenv_path=_env_path, override=False)
+else:
+    # 允许无 .env 文件启动（例如纯系统环境变量注入的部署场景），
+    # 只打印一条提示，不报错。后续 config_validator 会判断到底缺不缺。
+    import warnings as _warnings
+    _warnings.warn(
+        f"未找到 .env 文件（期望路径：{_env_path}）。"
+        "如果你是通过系统环境变量直接注入密钥，可以忽略。"
+        "否则请复制 .env.example 为 .env 后再启动。",
+        stacklevel=2,
+    )
+# 清理临时别名，避免污染 config_handler 的公共命名空间
+del _os, _Path, _PROJECT_ROOT, _env_path
+
 
 def load_rag_config(config_path: str = get_abs_path("config/rag.yml"), encoding: str = "utf-8"):
     """
