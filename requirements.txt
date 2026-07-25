@@ -37,3 +37,12 @@ jieba==0.42.1
 # 环境变量加载（.env 文件 → os.environ）
 # 让用户按 .env 复制出 .env 填好密钥后即可生效，无需手动 export
 python-dotenv==1.2.2
+
+# MySQL 驱动
+mysql-connector-python==9.0.0
+
+# SQLAlchemy ORM 2.x
+sqlalchemy==2.0.37
+
+# Alembic 数据库迁移
+alembic==1.13.2

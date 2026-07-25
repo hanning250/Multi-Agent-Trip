@@ -5,7 +5,7 @@
 
 * 提取（extractor）：从用户的聊天消息中自动识别可能需要记住的候选信息；
 * 检索（retriever）：根据用户当前的问题，从已有的记忆中搜索相关条目；
-* 存储（store）：把记忆条目持久化到 SQLite 数据库中，支持长期保存；
+* 存储（store）：把记忆条目持久化到数据库中，支持长期保存；
 * 格式化（context_builder）：把检索到的记忆条目拼成自然语言文本，方便追加到 LLM 的系统提示词里。
 
 对外只暴露两个主要方法：
@@ -18,26 +18,66 @@
 
 from __future__ import annotations
 
+import os
+from typing import Protocol
+
 from memory.context_builder import format_memory_context
 from memory.extractor import extract_memory_candidates
 from memory.retriever import MemoryRetriever
 from memory.store import SQLiteMemoryStore
-from memory.types import MemoryRecord
+from memory.types import MemoryCandidate, MemoryRecord
+
+
+class MemoryStoreProtocol(Protocol):
+    def upsert_candidate(self, user_id: str, candidate: MemoryCandidate) -> MemoryRecord: ...
+    def list_memories(
+        self,
+        user_id: str,
+        limit: int | None = None,
+        active_only: bool = True,
+    ) -> list[MemoryRecord]: ...
+    def search_memories(
+        self,
+        user_id: str,
+        query_text: str,
+        limit: int = 5,
+        active_only: bool = True,
+    ) -> list[MemoryRecord]: ...
+    def mark_memories_used(self, memory_ids: list[str]) -> None: ...
+    def update_memory(
+        self,
+        memory_id: str,
+        *,
+        content: str | None = None,
+        confidence: float | None = None,
+        status: str | None = None,
+        lifecycle: str | None = None,
+        expires_at: str | None = None,
+        metadata: dict[str, object] | None = None,
+    ) -> MemoryRecord | None: ...
+    def delete_memory(self, memory_id: str) -> bool: ...
+    def clear_user_memories(self, user_id: str) -> int: ...
 
 
 class MemoryService:
     """记忆服务门面类。
 
     这是一个轻量级的「门面（Facade）」对象，把记忆提取、检索、存储、格式化四步工作串起来。
-    初始化时如果没有传入自定义的存储对象，会自动创建一个默认的 SQLite 存储器。
+    初始化时如果没有传入自定义的存储对象，会根据配置自动选择：
+    - 如果配置了 MySQL（DATABASE_TYPE=mysql），使用 MySQLMemoryStore；
+    - 否则使用默认的 SQLiteMemoryStore。
 
-    :param store: 可选的持久化存储实例。若为 ``None`` 则新建 :class:`SQLiteMemoryStore`。
+    :param store: 可选的持久化存储实例。若为 ``None`` 则根据配置自动选择存储类型。
     """
 
-    def __init__(self, store: SQLiteMemoryStore | None = None):
-        # 优先使用调用方传入的 store；否则新建一个默认的 SQLite 存储器
-        self.store = store or SQLiteMemoryStore()
-        # 检索器内部封装了对 store.search_memories 的调用
+    def __init__(self, store: MemoryStoreProtocol | None = None):
+        if store:
+            self.store = store
+        elif os.getenv("DATABASE_TYPE", "").lower() == "mysql":
+            from memory.mysql_store import MySQLMemoryStore
+            self.store = MySQLMemoryStore()
+        else:
+            self.store = SQLiteMemoryStore()
         self.retriever = MemoryRetriever(self.store)
 
     def build_context_with_records(

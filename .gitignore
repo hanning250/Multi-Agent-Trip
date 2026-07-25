@@ -34,9 +34,8 @@ htmlcov/
 # =========================
 *.env
 .env
-!.env
 
-# Config files with API keys (use .env for templates - key configs migrated to .env)
+# Config files with API keys (use .env.example as template; never commit real .env)
 
 # =========================
 # Logs

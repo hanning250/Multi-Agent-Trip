@@ -2,8 +2,11 @@
 
 本模块定义 :class:`ConversationService` 类，它是「会话（conversation）」子系统
 对外暴露的统一门面（Facade 模式）。底层实际的持久化工作由
-:class:`~conversation.store.JsonConversationStore` 负责，
-而 ``ConversationService`` 负责把它的操作整理成更贴近业务语义的四个方法：
+:class:`~conversation.store.JsonConversationStore` 或
+:class:`~conversation.mysql_store.MySQLConversationStore` 负责，
+根据配置自动选择。
+
+``ConversationService`` 负责把底层操作整理成更贴近业务语义的四个方法：
 
 * :meth:`append_turn` —— 追加一轮对话（用户消息 + 可选的助手回复）；
 * :meth:`list_conversations` —— 列出该用户的所有会话摘要（不含消息正文，轻量）；
@@ -11,27 +14,49 @@
 * :meth:`delete_conversation` —— 删除一个指定的会话文件。
 
 上层路由/API 层应该只跟 ``ConversationService`` 打交道，
-不要直接操作底层的 JsonConversationStore，这样未来换存储后端时只需改本文件。
+不要直接操作底层的 store，这样未来换存储后端时只需改本文件。
 """
 
 from __future__ import annotations
+
+import os
+from typing import Protocol
 
 from conversation.store import JsonConversationStore
 from conversation.types import ConversationRecord, ConversationRole, ConversationSummary
 
 
+class ConversationStoreProtocol(Protocol):
+    def get(self, session_id: str, user_id: str) -> ConversationRecord | None: ...
+    def save(self, record: ConversationRecord) -> ConversationRecord: ...
+    def append_messages(
+        self,
+        user_id: str,
+        session_id: str,
+        messages: list[tuple[ConversationRole, str]],
+    ) -> ConversationRecord: ...
+    def list(self, user_id: str) -> list[ConversationSummary]: ...
+    def delete(self, session_id: str, user_id: str) -> bool: ...
+
+
 class ConversationService:
     """会话业务门面类。
 
-    构造时如果没有传入自定义的 store，会自动创建一个使用默认目录
-    ``data/conversations`` 的 :class:`~conversation.store.JsonConversationStore`。
+    构造时如果没有传入自定义的 store，会根据配置自动选择：
+    - 如果配置了 MySQL（DATABASE_TYPE=mysql），使用 MySQLConversationStore；
+    - 否则使用默认的 :class:`~conversation.store.JsonConversationStore`。
 
     :param store: 可选的底层存储实例，方便测试时注入 Mock。
     """
 
-    def __init__(self, store: JsonConversationStore | None = None):
-        # 优先使用调用方传入的 store，否则新建默认实例
-        self.store = store or JsonConversationStore()
+    def __init__(self, store: ConversationStoreProtocol | None = None):
+        if store:
+            self.store = store
+        elif os.getenv("DATABASE_TYPE", "").lower() == "mysql":
+            from conversation.mysql_store import MySQLConversationStore
+            self.store = MySQLConversationStore()
+        else:
+            self.store = JsonConversationStore()
 
     def append_turn(
         self,

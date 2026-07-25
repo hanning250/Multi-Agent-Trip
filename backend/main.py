@@ -70,6 +70,16 @@ from memory.identity import resolve_conversation_identity  # noqa: E402
 from memory.service import MemoryService  # noqa: E402
 from memory.types import MemoryRecord  # noqa: E402
 
+import os as _os
+_db_initialized = False
+if _os.getenv("DATABASE_TYPE", "").lower() == "mysql":
+    from db.base import init_db, validate_db_connection
+    init_db()
+    validate_db_connection()
+    _db_initialized = True
+    logger.info("[数据库] MySQL 连接已初始化")
+del _os
+
 
 class ChatRequest(BaseModel):
     """

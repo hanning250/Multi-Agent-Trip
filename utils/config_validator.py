@@ -246,6 +246,62 @@ def _check_train(result: ConfigValidationResult) -> None:
         )
 
 
+def _check_database(result: ConfigValidationResult) -> None:
+    """
+    校验数据库配置。
+
+    检查逻辑：
+        - 如果设置了 DATABASE_TYPE=mysql，校验 MySQL 连接配置是否完整
+        - MySQL 配置缺失会阻断启动（error），因为启用了 MySQL 但连不上会导致服务不可用
+        - 未设置 DATABASE_TYPE 时不检查（默认使用本地文件/SQLite）
+    """
+    category = "数据库"
+    db_type = os.getenv("DATABASE_TYPE", "").lower()
+
+    if db_type != "mysql":
+        return
+
+    mysql_host = os.getenv("MYSQL_HOST", "").strip()
+    if not mysql_host:
+        result.add_error(
+            category,
+            "MYSQL_HOST",
+            "已启用 MySQL（DATABASE_TYPE=mysql）但 MYSQL_HOST 未设置。请在 .env 中配置 MySQL 主机地址。",
+        )
+
+    mysql_port = os.getenv("MYSQL_PORT", "").strip()
+    if not mysql_port:
+        result.add_error(
+            category,
+            "MYSQL_PORT",
+            "已启用 MySQL（DATABASE_TYPE=mysql）但 MYSQL_PORT 未设置。请在 .env 中配置 MySQL 端口（通常是 3306）。",
+        )
+
+    mysql_user = os.getenv("MYSQL_USER", "").strip()
+    if not mysql_user:
+        result.add_error(
+            category,
+            "MYSQL_USER",
+            "已启用 MySQL（DATABASE_TYPE=mysql）但 MYSQL_USER 未设置。请在 .env 中配置 MySQL 用户名。",
+        )
+
+    mysql_password = os.getenv("MYSQL_PASSWORD", "").strip()
+    if not mysql_password:
+        result.add_error(
+            category,
+            "MYSQL_PASSWORD",
+            "已启用 MySQL（DATABASE_TYPE=mysql）但 MYSQL_PASSWORD 未设置。请在 .env 中配置 MySQL 密码。",
+        )
+
+    mysql_database = os.getenv("MYSQL_DATABASE", "").strip()
+    if not mysql_database:
+        result.add_error(
+            category,
+            "MYSQL_DATABASE",
+            "已启用 MySQL（DATABASE_TYPE=mysql）但 MYSQL_DATABASE 未设置。请在 .env 中配置数据库名称。",
+        )
+
+
 def _check_rag(result: ConfigValidationResult) -> None:
     """
     校验 RAG 相关配置（可降级：缺配置不阻断启动）。
@@ -335,6 +391,7 @@ def validate_all_configs() -> ConfigValidationResult:
     _check_llm(result)
     _check_weather(result)
     _check_train(result)
+    _check_database(result)
     _check_rag(result)
     return result
 
