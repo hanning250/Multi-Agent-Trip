@@ -251,14 +251,19 @@ def _check_database(result: ConfigValidationResult) -> None:
     校验数据库配置。
 
     检查逻辑：
-        - 如果设置了 DATABASE_TYPE=mysql，校验 MySQL 连接配置是否完整
-        - MySQL 配置缺失会阻断启动（error），因为启用了 MySQL 但连不上会导致服务不可用
-        - 未设置 DATABASE_TYPE 时不检查（默认使用本地文件/SQLite）
+        - DATABASE_TYPE 必须为 mysql（项目已锁定 MySQL，不再支持 JSON/SQLite 回退）
+        - DATABASE_TYPE 缺失或非 mysql 时阻断启动（error）
+        - MySQL 连接配置（host/port/user/password/database）任一缺失都阻断启动
     """
     category = "数据库"
     db_type = os.getenv("DATABASE_TYPE", "").lower()
 
     if db_type != "mysql":
+        result.add_error(
+            category,
+            "DATABASE_TYPE",
+            "DATABASE_TYPE 未设置或不为 mysql。项目已锁定 MySQL 持久化，请在 .env 中设置 DATABASE_TYPE=mysql。",
+        )
         return
 
     mysql_host = os.getenv("MYSQL_HOST", "").strip()
@@ -266,7 +271,7 @@ def _check_database(result: ConfigValidationResult) -> None:
         result.add_error(
             category,
             "MYSQL_HOST",
-            "已启用 MySQL（DATABASE_TYPE=mysql）但 MYSQL_HOST 未设置。请在 .env 中配置 MySQL 主机地址。",
+            "MYSQL_HOST 未设置。请在 .env 中配置 MySQL 主机地址。",
         )
 
     mysql_port = os.getenv("MYSQL_PORT", "").strip()
@@ -274,7 +279,7 @@ def _check_database(result: ConfigValidationResult) -> None:
         result.add_error(
             category,
             "MYSQL_PORT",
-            "已启用 MySQL（DATABASE_TYPE=mysql）但 MYSQL_PORT 未设置。请在 .env 中配置 MySQL 端口（通常是 3306）。",
+            "MYSQL_PORT 未设置。请在 .env 中配置 MySQL 端口（通常是 3306）。",
         )
 
     mysql_user = os.getenv("MYSQL_USER", "").strip()
@@ -282,7 +287,7 @@ def _check_database(result: ConfigValidationResult) -> None:
         result.add_error(
             category,
             "MYSQL_USER",
-            "已启用 MySQL（DATABASE_TYPE=mysql）但 MYSQL_USER 未设置。请在 .env 中配置 MySQL 用户名。",
+            "MYSQL_USER 未设置。请在 .env 中配置 MySQL 用户名。",
         )
 
     mysql_password = os.getenv("MYSQL_PASSWORD", "").strip()
@@ -290,7 +295,7 @@ def _check_database(result: ConfigValidationResult) -> None:
         result.add_error(
             category,
             "MYSQL_PASSWORD",
-            "已启用 MySQL（DATABASE_TYPE=mysql）但 MYSQL_PASSWORD 未设置。请在 .env 中配置 MySQL 密码。",
+            "MYSQL_PASSWORD 未设置。请在 .env 中配置 MySQL 密码。",
         )
 
     mysql_database = os.getenv("MYSQL_DATABASE", "").strip()
@@ -298,7 +303,7 @@ def _check_database(result: ConfigValidationResult) -> None:
         result.add_error(
             category,
             "MYSQL_DATABASE",
-            "已启用 MySQL（DATABASE_TYPE=mysql）但 MYSQL_DATABASE 未设置。请在 .env 中配置数据库名称。",
+            "MYSQL_DATABASE 未设置。请在 .env 中配置数据库名称。",
         )
 
 

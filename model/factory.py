@@ -92,6 +92,7 @@ class ChatModelFactory(BaseModelFactory):
             "api_key": os.environ.get("OPENAI_API_KEY"),
             "base_url": DEFAULT_OPENAI_BASE_URL,
             "streaming": True,
+            "max_retries": 3,
         }
 
         # 尝试读取输出 token 限制（max_output_tokens）

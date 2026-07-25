@@ -18,13 +18,11 @@
 
 from __future__ import annotations
 
-import os
 from typing import Protocol
 
 from memory.context_builder import format_memory_context
 from memory.extractor import extract_memory_candidates
 from memory.retriever import MemoryRetriever
-from memory.store import SQLiteMemoryStore
 from memory.types import MemoryCandidate, MemoryRecord
 
 
@@ -63,21 +61,16 @@ class MemoryService:
     """记忆服务门面类。
 
     这是一个轻量级的「门面（Facade）」对象，把记忆提取、检索、存储、格式化四步工作串起来。
-    初始化时如果没有传入自定义的存储对象，会根据配置自动选择：
-    - 如果配置了 MySQL（DATABASE_TYPE=mysql），使用 MySQLMemoryStore；
-    - 否则使用默认的 SQLiteMemoryStore。
+    底层持久化统一使用 :class:`~memory.mysql_store.MySQLMemoryStore`。
 
-    :param store: 可选的持久化存储实例。若为 ``None`` 则根据配置自动选择存储类型。
+    :param store: 可选的持久化存储实例，方便测试时注入 Mock；默认使用 MySQLMemoryStore。
     """
 
     def __init__(self, store: MemoryStoreProtocol | None = None):
-        if store:
-            self.store = store
-        elif os.getenv("DATABASE_TYPE", "").lower() == "mysql":
+        if store is None:
             from memory.mysql_store import MySQLMemoryStore
-            self.store = MySQLMemoryStore()
-        else:
-            self.store = SQLiteMemoryStore()
+            store = MySQLMemoryStore()
+        self.store = store
         self.retriever = MemoryRetriever(self.store)
 
     def build_context_with_records(

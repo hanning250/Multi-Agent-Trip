@@ -70,15 +70,10 @@ from memory.identity import resolve_conversation_identity  # noqa: E402
 from memory.service import MemoryService  # noqa: E402
 from memory.types import MemoryRecord  # noqa: E402
 
-import os as _os
-_db_initialized = False
-if _os.getenv("DATABASE_TYPE", "").lower() == "mysql":
-    from db.base import init_db, validate_db_connection
-    init_db()
-    validate_db_connection()
-    _db_initialized = True
-    logger.info("[数据库] MySQL 连接已初始化")
-del _os
+from db.base import init_db, validate_db_connection
+init_db()
+validate_db_connection()
+logger.info("[数据库] MySQL 连接已初始化")
 
 
 class ChatRequest(BaseModel):
@@ -374,7 +369,12 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
         # 任何异常都统一包装成 SSE error 事件返回给前端
         # 这样前端不会因为报错而断开连接，用户也能看到友好的错误提示
         logger.error(f"[chat_stream]流式响应失败：{str(exc)}", exc_info=True)
-        yield sse_event("error", {"message": "智能客服暂时不可用，请稍后重试"})
+        error_msg = "旅行者 Agent暂时不可用，请稍后重试"
+        if "Upstream service temporarily unavailable" in str(exc):
+            error_msg = "上游服务暂时繁忙，请稍等片刻后重试"
+        elif "APIError" in str(type(exc).__name__):
+            error_msg = "AI 服务暂时不可用，请稍后重试"
+        yield sse_event("error", {"message": error_msg})
 
 
 # ==================== FastAPI 应用初始化 ====================
