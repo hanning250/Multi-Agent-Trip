@@ -1,17 +1,11 @@
 """
 模型工厂模块（Model Factory Module）
-
 本模块使用「工厂设计模式」来创建和管理大语言模型（LLM）实例。
-主要包含两个模型：
-    1. ChatOpenAI 聊天模型 —— 用于对话生成，通过自定义的 kkrich 代理访问
-    2. OpenAIEmbeddings 向量嵌入模型 —— 用于文本向量化，走阿里云 DashScope 兼容模式
-
 工厂模式的好处：
     - 将「模型创建逻辑」和「业务代码」分离，后续更换模型时只需修改工厂类
     - 提供统一的创建接口，便于维护和扩展
     - 在模块底部创建了单例实例（chat_model、embed_model），全局复用，避免重复创建
 """
-
 import os
 from abc import ABC, abstractmethod
 from typing import Optional
@@ -21,12 +15,13 @@ from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_openai import ChatOpenAI, OpenAIEmbeddings
 from utils.config_handler import rag_conf
 
+OPENAI_BASE_URL_ENV = "OPENAI_BASE_URL"
+DASHSCOPE_BASE_URL_ENV = "DASHSCOPE_BASE_URL"
 
-# 阿里云 DashScope 的兼容模式 API 地址（用于向量嵌入模型）
-DEFAULT_DASHSCOPE_BASE_URL = "https://ws-yhwshpcezu6wk5m3.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"
 
-# 自定义 kkrich 代理的 OpenAI API 地址（用于聊天模型）
-DEFAULT_OPENAI_BASE_URL = "https://api.kkrich.ltd/v1"
+def _env_value(name: str) -> Optional[str]:
+    value = os.environ.get(name, "").strip()
+    return value or None
 
 
 class BaseModelFactory(ABC):
@@ -69,14 +64,8 @@ class ChatModelFactory(BaseModelFactory):
 
         配置参数说明：
             - model:       模型名称，从配置文件 rag_conf 中读取（例如 "gpt-4o-mini"）
-            - api_key:     API 密钥，从系统环境变量 OPENAI_API_KEY 中读取
-            - base_url:    API 服务地址，使用自定义的 kkrich 代理地址
             - streaming:   是否开启流式输出（True=逐字返回，体验更好）
             - max_tokens:  模型输出的最大 token 数（从 llm.max_output_tokens 读取，防止输出过长）
-
-        兼容旧配置逻辑：
-            如果配置文件中没有 llm 字段或 llm.max_output_tokens 未设置，
-            则不传入 max_tokens 参数，按原有逻辑运行（不限制输出 token）。
 
         返回:
             ChatOpenAI: 初始化好的聊天模型实例
@@ -90,7 +79,7 @@ class ChatModelFactory(BaseModelFactory):
         chat_kwargs = {
             "model": model_name,
             "api_key": os.environ.get("OPENAI_API_KEY"),
-            "base_url": DEFAULT_OPENAI_BASE_URL,
+            "base_url": _env_value(OPENAI_BASE_URL_ENV),
             "streaming": True,
             "max_retries": 3,
         }
@@ -130,7 +119,7 @@ class EmbeddingsFactory(BaseModelFactory):
         return OpenAIEmbeddings(
             model=rag_conf["embedding_model_name"],    # 嵌入模型名称，从配置读取
             api_key=os.environ.get("DASHSCOPE_API_KEY"),  # 从环境变量获取 DashScope 的 API Key
-            base_url=DEFAULT_DASHSCOPE_BASE_URL,        # 阿里云 DashScope 兼容模式地址
+            base_url=_env_value(DASHSCOPE_BASE_URL_ENV),     # 阿里云 DashScope 兼容模式地址，从 .env 读取
             check_embedding_ctx_length=False,           # 关闭上下文长度检查（DashScope 兼容模式不需要）
         )
 

@@ -16,9 +16,9 @@
           长期体验比「看起来流畅但细节错误」的回答更好。
 
 本模块职责边界（严格遵守计划书要求）：
-    ✅ 只负责低相关过滤 + 兜底策略选择
-    ❌ 不做 token 预算裁剪（context_budget.py 负责）
-    ❌ 不调用模型 API
+    只负责低相关过滤 + 兜底策略选择
+    不做 token 预算裁剪（context_budget.py 负责）
+    不调用模型 API
 """
 
 from __future__ import annotations

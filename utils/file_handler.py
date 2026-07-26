@@ -31,6 +31,15 @@ from langchain_core.documents import Document
 from langchain_community.document_loaders import TextLoader
 
 
+def _resolve_env_placeholder(value: str) -> str:
+    if not value:
+        return ""
+    import re
+
+    pattern = re.compile(r"\$\{([A-Z0-9_]+)\}")
+    return pattern.sub(lambda match: os.environ.get(match.group(1), ""), value)
+
+
 def get_file_sha256_hex(filepath: str):
     """
     计算指定文件的 SHA-256 哈希值，并以十六进制字符串形式返回。
@@ -292,10 +301,9 @@ def pdf_loader(filepath: str, passwd=None) -> list[Document]:
     vlm_config = chroma_conf.get("vlm", {})
     model_name = vlm_config.get("model_name", "qwen-vl-plus")
     detail_level = vlm_config.get("detail_level", "detailed")
-    base_url = vlm_config.get(
-        "base_url",
-        "https://dashscope.aliyuncs.com/compatible-mode/v1",
-    )
+    base_url = _resolve_env_placeholder(
+        str(vlm_config.get("base_url") or os.environ.get("DASHSCOPE_BASE_URL", ""))
+    ).strip()
     api_key = os.environ.get("DASHSCOPE_API_KEY", "")
 
     if not api_key:

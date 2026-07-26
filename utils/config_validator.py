@@ -187,6 +187,14 @@ def _check_llm(result: ConfigValidationResult) -> None:
             "环境变量未设置或仍为占位符。请在项目根目录复制 .env 为 .env，填入从 https://api.kkrich.ltd 获取的 API Key。",
         )
 
+    base_url = os.getenv("OPENAI_BASE_URL", "").strip()
+    if not base_url or _looks_like_placeholder(base_url, "YOUR_OPENAI_BASE_URL_HERE"):
+        result.add_error(
+            category,
+            "OPENAI_BASE_URL",
+            "环境变量未设置或仍为占位符。请在 .env 中配置 OPENAI_BASE_URL。",
+        )
+
     llm_cfg = rag_conf.get("llm") or {}
     model_name = llm_cfg.get("model_name") or rag_conf.get("chat_model_name")
     if not model_name or not str(model_name).strip():
@@ -326,6 +334,14 @@ def _check_rag(result: ConfigValidationResult) -> None:
             "阿里云 DashScope API Key 未设置。RAG 知识库检索和 Rerank 功能不可用（纯对话仍可用）。请到 https://dashscope.console.aliyun.com/ 创建 API-KEY 并填入 .env。",
         )
 
+    dashscope_base_url = os.getenv("DASHSCOPE_BASE_URL", "").strip()
+    if not dashscope_base_url or _looks_like_placeholder(dashscope_base_url, "YOUR_DASHSCOPE_BASE_URL_HERE"):
+        result.add_warning(
+            category,
+            "DASHSCOPE_BASE_URL",
+            "阿里云 DashScope 兼容模式 Base URL 未设置。RAG 向量嵌入调用可能不可用。请在 .env 中配置 DASHSCOPE_BASE_URL。",
+        )
+
     embed_model = rag_conf.get("embedding_model_name")
     if not embed_model or not str(embed_model).strip():
         result.add_warning(
@@ -359,6 +375,15 @@ def _check_rag(result: ConfigValidationResult) -> None:
                 category,
                 f"rerank.api_key_env({api_key_env_name})",
                 f"Rerank 的 api_key_env 指向环境变量 {api_key_env_name}，但该变量未设置。Rerank 将在 fail_open=true 时回退到 RRF 顺序。",
+            )
+
+        provider = str(rerank_cfg.get("provider", "api")).lower()
+        endpoint_env_name = "DASHSCOPE_RERANK_ENDPOINT" if provider == "dashscope" else "COMPATIBLE_RERANK_ENDPOINT"
+        if not os.getenv(endpoint_env_name, "").strip():
+            result.add_warning(
+                category,
+                endpoint_env_name,
+                f"当前 rerank.provider={provider}，但环境变量 {endpoint_env_name} 未设置。Rerank 将在 fail_open=true 时回退到 RRF 顺序。",
             )
 
         rerank_top_k = rerank_cfg.get("top_k")

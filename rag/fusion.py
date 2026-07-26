@@ -25,9 +25,9 @@
     - RRF 对不同质量的召回源鲁棒性很好，是工业界 hybrid recall 的标配方案。
 
 本模块职责边界（严格遵守计划书要求）：
-    ✅ 只做去重、RRF 打分、截断 fusion_top_k
-    ❌ 不调用任何模型（包括本地模型和 API 模型）
-    ❌ 不关心 LLM、prompt、budget 等业务逻辑
+    只做去重、RRF 打分、截断 fusion_top_k
+    不调用任何模型（包括本地模型和 API 模型）
+    不关心 LLM、prompt、budget 等业务逻辑
 """
 
 from __future__ import annotations

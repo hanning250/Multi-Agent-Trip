@@ -16,10 +16,10 @@ BM25 是什么？
     字面倒排抓一批候选，再和向量召回一起送融合，扩大覆盖面。
 
 本模块职责边界（严格遵守计划书要求）：
-    ✅ 只负责 BM25 的倒排索引构建、打分和 top-k 召回
-    ✅ 不知道 LLM、prompt、budget 是什么
-    ❌ 不做任何去重（去重交给 fusion.py）
-    ❌ 不调用任何模型 API
+    只负责 BM25 的倒排索引构建、打分和 top-k 召回
+    不知道 LLM、prompt、budget 是什么
+    不做任何去重（去重交给 fusion.py）
+    不调用任何模型 API
 """
 
 from __future__ import annotations

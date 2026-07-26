@@ -18,12 +18,12 @@ API Rerank 客户端模块（API Rerank Client Module）
        业务代码（hybrid_retriever.py、rag_service.py）一行都不用改。
 
 本模块职责边界（严格遵守计划书要求）：
-    ✅ 读取配置、从环境变量取 API Key
-    ✅ 把 query + candidates 发 HTTP 请求给 Rerank API
-    ✅ 解析响应、把 rerank_score 写回每条 RetrievalCandidate
-    ✅ 按 fail_open 策略处理失败（true→回退 RRF 顺序；false→抛错给健康检查）
-    ❌ 不做任何上下文预算裁剪（那是 context_budget.py 的事）
-    ❌ 不做阈值过滤（那是 score_guard.py 的事）
+    读取配置、从环境变量取 API Key
+    把 query + candidates 发 HTTP 请求给 Rerank API
+    解析响应、把 rerank_score 写回每条 RetrievalCandidate
+    按 fail_open 策略处理失败（true→回退 RRF 顺序；false→抛错给健康检查）
+    不做任何上下文预算裁剪（那是 context_budget.py 的事）
+    不做阈值过滤（那是 score_guard.py 的事）
 """
 
 from __future__ import annotations
@@ -37,16 +37,14 @@ from rag.types import RetrievalCandidate
 from utils.config_handler import rag_conf
 from utils.logger_handler import logger
 
-# DashScope 官方原生 Rerank API（三层 text-rerank 结尾，实测可用）
-# 对应 provider=dashscope，请求格式为 {model, input:{query, documents}, parameters:{top_n,...}}
-DASHSCOPE_RERANK_ENDPOINT = "https://dashscope.aliyuncs.com/api/v1/services/rerank/text-rerank/text-rerank"
+DASHSCOPE_RERANK_ENDPOINT_ENV = "DASHSCOPE_RERANK_ENDPOINT"
+COMPATIBLE_RERANK_ENDPOINT_ENV = "COMPATIBLE_RERANK_ENDPOINT"
 
-# 兼容模式默认 endpoint（百炼/阿里云 MaaS 兼容 OpenAI 风格）
-# 对应 provider=api，请求格式为 {model, query, documents, top_n, ...}
-COMPATIBLE_RERANK_ENDPOINT = "https://ws-yhwshpcezu6wk5m3.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/rerank"
 
-# 遗留常量名（保持向后兼容，指向兼容模式）
-DEFAULT_RERANK_ENDPOINT = COMPATIBLE_RERANK_ENDPOINT
+def _env_value(name: str) -> str:
+    return str(os.environ.get(name, "") or "").strip()
+
+
 # ------------------------------------------------------------------
 # 配置解析
 # ------------------------------------------------------------------
@@ -81,15 +79,15 @@ def _resolve_rerank_config() -> dict:
     #   - provider=dashscope → 用 DashScope 官方原生 API 路径（三层 text-rerank）
     #   - provider=api / 其他  → 用兼容模式路径（OpenAI-compatible 风格）
     if provider == "dashscope":
-        default_ep_for_provider = DASHSCOPE_RERANK_ENDPOINT
+        default_ep_for_provider = _env_value(DASHSCOPE_RERANK_ENDPOINT_ENV)
     else:
-        default_ep_for_provider = COMPATIBLE_RERANK_ENDPOINT
+        default_ep_for_provider = _env_value(COMPATIBLE_RERANK_ENDPOINT_ENV)
 
     # 优先级：
-    #   1. YAML 里 rerank.endpoint 显式填写非空 → 使用它（覆盖代码常量）
-    #   2. 否则 → 使用上面按 provider 选好的默认 endpoint
-    # 说明：YAML endpoint 为空 / 只有占位符（解析后仍然为空字符串）时，自动走常量
-    #       （这样 YAML 即使漏填或写成 ${FOO} 但环境变量没设，也不会崩）
+    #   1. YAML 里 rerank.endpoint 显式填写非空 → 使用它
+    #   2. 否则 → 使用上面按 provider 从 .env 读取到的默认 endpoint
+    # 说明：YAML endpoint 为空 / 只有占位符（解析后仍然为空字符串）时，自动走 .env 默认值
+    #       如果对应环境变量也没设，HttpRerankerClient 会按 fail_open 策略降级或报错。
     endpoint_raw = rerank_cfg.get("endpoint") or ""
     endpoint_resolved = _resolve_env_placeholder(str(endpoint_raw)).strip()
     if endpoint_resolved:

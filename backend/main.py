@@ -247,22 +247,6 @@ def build_evidence(tool_summaries: dict[str, str], memory_records: list[MemoryRe
 
 
 def stream_agent_response(request: ChatRequest) -> Iterator[str]:
-    """
-    核心业务逻辑：流式调用 Agent 生成回复，并持久化对话和记忆
-    返回一个字符串迭代器，每个被 yield 出来的字符串都是一段 SSE 消息
-
-    整体步骤：
-        1. 根据 session_id / user_id 解析用户身份，若为空则自动生成
-        2. 从长期记忆中检索与当前问题相关的用户偏好，拼成上下文
-        3. 发送 start 事件，告诉前端：流式响应开始了
-        4. 逐个 yield Agent 返回的文字片段（即打字机效果的每一个 token）
-        5. Agent 全部输出完后，把这一轮对话保存到 JSON 会话文件
-        6. 从这一轮对话中提取用户偏好，写入 SQLite 长期记忆库
-        7. 发送 done 事件，告诉前端：这一轮结束了
-
-    参数：
-        request: 前端发来的聊天请求对象，包含用户消息、会话 ID、用户 ID
-    """
     identity = resolve_conversation_identity(
         session_id=request.session_id,
         user_id=request.user_id,

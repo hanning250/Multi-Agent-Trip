@@ -18,10 +18,10 @@
     返回 list[Document]（给 RagSummarizeService 做上下文预算裁剪）
 
 本模块职责边界（严格遵守计划书要求）：
-    ✅ 只负责编排调用顺序和参数传递
-    ✅ 封装「向量召回结果 → RetrievalCandidate」的适配代码
-    ❌ 不实现具体的检索/融合/重排算法（由各子模块分别负责）
-    ❌ 不做 LLM 调用和 prompt 拼接（那是 rag_service.py 的事）
+    只负责编排调用顺序和参数传递
+    封装「向量召回结果 → RetrievalCandidate」的适配代码
+    不实现具体的检索/融合/重排算法（由各子模块分别负责）
+    不做 LLM 调用和 prompt 拼接（那是 rag_service.py 的事）
 """
 
 from __future__ import annotations

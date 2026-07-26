@@ -18,8 +18,8 @@ vlm:
   model_name: qwen-vl-ocr
   # 生成细节程度（detailed=详细，concise=简洁）
   detail_level: detailed
-  # API 地址（默认跟 embedding 同一个 MaaS 兼容地址）
-  base_url: https://ws-yhwshpcezu6wk5m3.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+  # API 地址（默认跟 embedding 同一个 MaaS 兼容地址，由 .env 中的 DASHSCOPE_BASE_URL 提供）
+  base_url: ${DASHSCOPE_BASE_URL}
 
 # 解析器版本号：修改 PDF/TXT 加载逻辑时同步升级
 # 1.0 → 1.1：PDF 加载新增 OCR 回退（扫描版 PDF 由 PaddleOCR 识别文字）

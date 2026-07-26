@@ -40,7 +40,7 @@ retrieval:
   # 融合后送给 Rerank API 的候选数上限（控制 API 开销，计划书推荐 30）
   fusion_top_k: 30
   # ScoreGuard 最终输出的候选数上限（真正进入 LLM 上下文的条数上限）
-  final_top_k: 6
+  final_top_k: 4
 
 # BM25 关键词召回
 bm25:
@@ -83,7 +83,7 @@ rerank:
   #   qwen3-rerank（中文原生）  : 0.30 起步，打分普遍比 bge 系列高 0.03~0.08
   #   bge-reranker-v2-m3       : 0.35 起步
   # 后续请用真实 query 调参：过高会导致命中太少，过低会保留弱相关噪音
-  min_score: 0.30
+  min_score: 0.45
   # HTTP 请求超时（秒）：防止 API 慢导致用户等待太久
   timeout_seconds: 20
   # 失败兜底开关：
