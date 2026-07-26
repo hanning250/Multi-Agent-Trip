@@ -152,11 +152,8 @@ def txt_loader(filepath: str) -> list[Document]:
 
 
 # ======================================================================
-# OCR 相关：处理扫描版 / 图片型 PDF
+# PDF 打开工具
 # ======================================================================
-# PaddleOCR 模型加载较慢（首次约数秒），用模块级变量缓存实例避免重复加载
-_paddle_ocr_instance = None
-
 
 def _open_pdf_with_password(filepath: str, passwd=None):
     """打开 PDF 文件，兼容加密 PDF。
@@ -176,95 +173,6 @@ def _open_pdf_with_password(filepath: str, passwd=None):
         if not pdf_doc.authenticate(passwd):
             logger.warning(f"[PDF加载]{filepath} 密码错误或 PDF 未加密")
     return pdf_doc
-
-
-def _get_paddle_ocr():
-    """懒加载 PaddleOCR 实例（单例）。
-
-    放在函数内 import 是为了让「未启用 OCR 的场景」不需要安装 paddleocr；
-    只有真正调用 OCR 时才会触发 import 和模型加载。
-    """
-    global _paddle_ocr_instance
-    if _paddle_ocr_instance is None:
-        # 懒加载：仅在实际需要 OCR 时才 import，避免启动阶段拖慢
-        from paddleocr import PaddleOCR
-
-        # use_angle_cls=True：识别带角度/旋转的文字
-        # lang="ch"：中英文混合模型，适合旅游攻略类资料
-        # show_log=False：关闭 PaddleOCR 自身的日志输出，保持项目日志干净
-        _paddle_ocr_instance = PaddleOCR(use_angle_cls=True, lang="ch", show_log=False)
-    return _paddle_ocr_instance
-
-
-def ocr_pdf_loader(filepath: str, passwd=None) -> list[Document]:
-    """
-    用 PaddleOCR 识别 PDF 每一页的文字，返回 Document 列表。
-
-    适用场景：扫描版 / 图片型 PDF，普通文本提取无法直接获得可用文字时使用。
-    处理流程：
-        1. 用 PyMuPDF（fitz）把每页 PDF 渲染为图片（dpi=200）
-        2. 把图片字节转为 numpy 数组（PaddleOCR 接受 numpy 输入）
-        3. 调用 PaddleOCR 识别文字，按行拼接成一页的文本
-        4. 每一页封装为一个 Document，metadata 标记 ocr=True
-
-    参数说明：
-        filepath (str): PDF 文件的完整路径
-        passwd (str)  : 加密 PDF 的打开密码，无密码时省略或传 None
-
-    返回值：
-        list[Document]: 每页对应一个 Document，page_content 为该页 OCR 识别的文本
-    """
-    # 懒加载：仅在调用 OCR 时才 import 这些库
-    import fitz  # PyMuPDF
-    import numpy as np
-
-    ocr = _get_paddle_ocr()
-
-    # 打开 PDF（支持密码）
-    pdf_doc = _open_pdf_with_password(filepath, passwd)
-    documents: list[Document] = []
-
-    try:
-        for page_idx in range(len(pdf_doc)):
-            page = pdf_doc[page_idx]
-            # dpi=200 兼顾清晰度与速度：太低识别率下降，太高渲染慢
-            pix = page.get_pixmap(dpi=200)
-
-            # 把 pixmap 的原始像素数据转为 numpy 数组
-            # pix.samples 是连续的字节序列，shape 为 (height, width, n_channels)
-            img = np.frombytes(pix.samples, dtype=np.uint8).reshape(
-                pix.height, pix.width, pix.n
-            )
-            # PaddleOCR 期望 3 通道 RGB，这里统一通道数
-            if pix.n == 4:  # RGBA → RGB
-                img = img[:, :, :3]
-            elif pix.n == 1:  # 灰度 → 三通道复制
-                img = np.stack([img[:, :, 0]] * 3, axis=-1)
-
-            # 调用 PaddleOCR 识别整页文字
-            # 返回结构：[[box, (text, score)], ...]；空页或识别失败可能返回 None
-            result = ocr.ocr(img, cls=True)
-            page_text = ""
-            if result and result[0]:
-                for line in result[0]:
-                    # line 形如 [box, (text, confidence)]
-                    page_text += line[1][0] + "\n"
-
-            documents.append(
-                Document(
-                    page_content=page_text,
-                    metadata={
-                        "source": filepath,
-                        "page": page_idx + 1,
-                        "ocr": True,  # 标记该页内容由 OCR 生成
-                    },
-                )
-            )
-    finally:
-        pdf_doc.close()
-
-    return documents
-
 
 # ======================================================================
 # 版面分析 OCR（PP-Structure）：处理图文混排 PDF
