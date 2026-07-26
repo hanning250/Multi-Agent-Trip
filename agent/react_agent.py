@@ -1,16 +1,4 @@
-"""
-ReAct Agent 核心类定义
-ReAct 是一种经典的 Agent 工作模式：Reasoning（思考） + Acting（行动）
-    1. LLM 根据用户问题，先「思考」应该调用什么工具
-    2. 调用工具后拿到返回结果（「行动」）
-    3. 再把结果喂给 LLM 继续思考下一步，直到 LLM 觉得可以给出最终答案
-
-本模块的作用：
-    - 把 4 个工具（RAG问答、天气查询、火车票查询、获取日期）注册给 Agent
-    - 配置 LangGraph 的 MemorySaver 实现「同一线程内的短期记忆」（多轮对话时 LLM 记得前面说过什么）
-    - 通过 system_prompt_inject 中间件把系统提示词 + 用户长期记忆注入到每次模型调用前
-    - 对外暴露 execute_stream() 方法，以「流式」方式返回 LLM 的输出文字
-"""
+"""ReAct Agent 核心类定义。"""
 import uuid
 
 from langchain_core.messages import AIMessage, ToolMessage
@@ -66,22 +54,10 @@ def _safe_result_summary(tool_name: str, content: object) -> str:
 
 
 class ReactAgent:
-    """
-    ReAct Agent 封装类
-    使用方式：
-        agent = ReactAgent()
-        for text in agent.execute_stream("北京天气如何", thread_id="会话ID"):
-            print(text, end="")
-    """
+    """ReAct Agent 封装类。"""
 
     def __init__(self):
-        """
-        初始化 ReAct Agent
-        步骤：
-            1. 定义可用的工具列表（共 4 个）
-            2. 创建 MemorySaver，用于保存 LangGraph 内部对话状态（短期记忆）
-            3. 调用 langgraph 提供的 create_react_agent 工厂函数组装出完整的 Agent
-        """
+        """初始化 ReAct Agent。"""
         tools = [
             rag_summarize,
             get_weather,
@@ -150,13 +126,6 @@ class ReactAgent:
                             },
                         }
 
-                    # 关键：收紧输出协议 —— 禁止把 Agent 的思考过程暴露给前端
-                    # 判断依据：
-                    #   - 有 tool_calls 时：AIMessage.content 通常是模型的内部推理文字
-                    #     （例如"用户问了北京天气，我需要先调用 get_weather 工具"这一类思考），
-                    #     这部分只给前端 tool_status 事件，思考文字本身直接丢弃。
-                    #   - 没有 tool_calls 时：content 才是模型整理好的最终回答，
-                    #     正常以 token 事件流式推给前端做打字机展示。
                     if latest_message.content and not has_tool_calls:
                         yield {
                             "event": "token",
@@ -184,12 +153,7 @@ class ReactAgent:
             logger.info("[Agent请求] 链路ID=%s｜会话ID=%s｜处理结束", trace_id, thread_id)
 
     def execute_stream(self, query: str, thread_id: str, memory_context: str = ""):
-        """
-        流式执行 Agent 并逐段返回 LLM 输出的文字（用于前端打字机效果）。
-
-        注意：与 execute_stream_events 一样遵循「收紧输出协议」——
-        有 tool_calls 的 AIMessage（思考过程）不输出文字，只在最终整理回答时才吐出 token。
-        """
+        """流式执行 Agent 并逐段返回 LLM 输出的文字。"""
         input_dict, config, trace_id = self._base_input_and_config(query, thread_id, memory_context)
         logger.info("[Agent请求] 链路ID=%s｜会话ID=%s｜开始处理", trace_id, thread_id)
 
@@ -209,12 +173,7 @@ class ReactAgent:
 
 
 if __name__ == "__main__":
-    """
-    直接运行此文件可以在本地做快速测试：
-    不用启动 FastAPI 服务，直接在终端里看到 Agent 流式输出的效果
-    """
     agent = ReactAgent()
 
-    # 注意：thread_id 随便写一个即可，只要同一次对话保持一致
     for chunk in agent.execute_stream("北京天气如何", thread_id="local-user:demo-session"):
         print(chunk, end="", flush=True)

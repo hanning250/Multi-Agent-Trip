@@ -1,10 +1,4 @@
-"""RAG 文档清洗与 chunk 元数据绑定。
-
-职责边界：
-- loader 负责把文件解析成 LangChain Document。
-- splitter 负责切分文本。
-- 本模块只做保守清洗、无信息量 chunk 过滤、源数据绑定。
-"""
+"""RAG 文档清洗与 chunk 元数据绑定。"""
 
 from __future__ import annotations
 
@@ -38,7 +32,7 @@ class ChunkBindingContext:
 
 
 def build_text_hash(text: str) -> str:
-    """基于清洗后的 chunk 文本生成短 hash，便于排查重复和内容漂移。"""
+    """基于清洗后的 chunk 文本生成短 hash。"""
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 

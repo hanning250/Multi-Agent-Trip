@@ -1,3 +1,5 @@
+"""数据库模型定义模块。"""
+
 from __future__ import annotations
 
 from sqlalchemy import Column, String, Text, Float, DateTime, ForeignKey, Index, Boolean

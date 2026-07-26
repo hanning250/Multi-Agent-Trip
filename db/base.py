@@ -1,3 +1,5 @@
+"""数据库基础配置模块。"""
+
 from __future__ import annotations
 
 import os

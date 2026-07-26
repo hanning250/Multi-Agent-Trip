@@ -40,7 +40,7 @@ retrieval:
   # 融合后送给 Rerank API 的候选数上限（控制 API 开销，计划书推荐 30）
   fusion_top_k: 30
   # ScoreGuard 最终输出的候选数上限（真正进入 LLM 上下文的条数上限）
-  final_top_k: 4
+  final_top_k: 6
 
 # BM25 关键词召回
 bm25:

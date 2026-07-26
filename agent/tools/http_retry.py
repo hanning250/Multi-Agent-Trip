@@ -1,9 +1,4 @@
-"""
-HTTP 请求重试工具。
-
-只处理网络边界上的短暂失败，不判断具体业务接口的返回语义。
-业务层的 code/message/data 仍由各工具模块自己负责解析。
-"""
+"""HTTP 请求重试工具。"""
 
 from __future__ import annotations
 
@@ -63,16 +58,7 @@ def request_with_retry(
     max_attempts: int = 3,
     backoff_seconds: float = 0.5,
 ) -> requests.Response:
-    """
-    对 HTTP 请求增加有限次数重试。
-
-    重试范围：
-        - 网络异常、连接异常、请求超时等 requests.RequestException。
-        - 明确属于临时性失败的 HTTP 状态码：429、5xx 网关/服务错误。
-
-    不处理业务错误：
-        例如接口 JSON 里的 code/message 是否成功，仍交给调用方判断。
-    """
+    """对 HTTP 请求增加有限次数重试。"""
     _ensure_circuit_closed(operation_name)
 
     for attempt in range(1, max_attempts + 1):

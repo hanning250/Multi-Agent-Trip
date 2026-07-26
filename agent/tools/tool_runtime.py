@@ -1,9 +1,4 @@
-"""
-Agent 工具运行时稳定性封装。
-
-该模块只放横切能力：结果标准化、耗时统计、trace_id、健康检查。
-工具自己的业务逻辑仍留在原工具模块内，避免稳定性逻辑污染业务代码。
-"""
+"""Agent 工具运行时稳定性封装。"""
 
 from __future__ import annotations
 
@@ -23,7 +18,7 @@ ToolStatus = Literal["success", "error"]
 
 @dataclass(slots=True)
 class ToolResult:
-    """工具调用的内部标准结果；Agent 仍接收原始字符串，避免改变现有行为。"""
+    """工具调用的内部标准结果。"""
 
     ok: bool
     tool: str
@@ -47,7 +42,7 @@ def get_trace_id(config: RunnableConfig | None = None) -> str:
 
 
 def classify_tool_error(exc: Exception) -> tuple[str, bool]:
-    """按最小规则给工具异常分类，方便日志和后续降级策略使用。"""
+    """按最小规则给工具异常分类。"""
     error_name = type(exc).__name__
     retryable_names = {
         "Timeout",
@@ -90,12 +85,7 @@ def run_tool_with_monitoring(
     kwargs: dict[str, Any],
     call: Callable[[], Any],
 ) -> Any:
-    """
-    执行工具并记录统一日志。
-
-    返回值保持为原工具返回，避免改变 Agent 已有上下文协议。
-    标准 ToolResult 只写入日志，作为稳定性和排障依据。
-    """
+    """执行工具并记录统一日志。"""
     start = time.perf_counter()
     logger.info(
         "[工具监控] 链路ID=%s｜工具=%s｜开始执行｜参数=%s",

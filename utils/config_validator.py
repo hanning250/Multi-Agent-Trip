@@ -1,25 +1,4 @@
-"""
-配置校验模块
-============
-
-本模块负责在服务启动时，对四大类配置做静态校验：
-    1. LLM 聊天模型配置（OPENAI_API_KEY、模型名称）
-    2. 天气工具配置（WEATHER_API_KEY、WEATHER_API_HOST）
-    3. 交通工具配置（ALIYUN_TRAIN_APPCODE）
-    4. RAG 相关配置（DASHSCOPE_API_KEY、向量模型名、Rerank 模型名）
-
-为什么需要单独做校验（而不是等到调用时才报错）：
-    - 配置缺失属于"启动即应发现"的问题，fail-fast 比用户聊天时才报错体验更好
-    - 打印成结构化报告，初学者一眼就能看到"哪些没配、去哪里配"
-    - 区分 error / warning 两级：error 会阻断启动，warning 只打印告警（例如 Rerank 未启用）
-
-使用方式：
-    from utils.config_validator import validate_all_configs, ConfigValidationResult
-    result = validate_all_configs()
-    if not result.ok:
-        print(result.report())
-        sys.exit(1)
-"""
+"""配置校验模块。"""
 
 from __future__ import annotations
 
@@ -29,24 +8,13 @@ from dataclasses import dataclass, field
 from utils.config_handler import rag_conf
 
 
-# ---------- 占位符常量：和各工具模块中保持一致，用于判断"用户是不是还没填" ----------
 _QWEATHER_PLACEHOLDER_API_KEY = "YOUR_QWEATHER_API_KEY"
 _QWEATHER_PLACEHOLDER_API_HOST = "YOUR_QWEATHER_API_HOST"
 
 
 @dataclass(slots=True)
 class ConfigIssue:
-    """
-    单条配置问题。
-
-    属性：
-        level   : "error" 或 "warning"
-                  error   = 缺少关键配置，会导致对应工具不可用，建议阻断启动
-                  warning = 非关键项缺失或配置不推荐，不阻断但需要关注
-        category: 配置所属大类："LLM" / "天气" / "交通" / "RAG"
-        item    : 具体配置项名称（例如 "OPENAI_API_KEY"）
-        message : 给人看的中文提示，包括"怎么修"的指引
-    """
+    """单条配置问题。"""
     level: str
     category: str
     item: str
@@ -55,17 +23,12 @@ class ConfigIssue:
 
 @dataclass(slots=True)
 class ConfigValidationResult:
-    """
-    配置校验的汇总结果。
-
-    属性：
-        issues: 收集到的所有问题列表
-    """
+    """配置校验的汇总结果。"""
     issues: list[ConfigIssue] = field(default_factory=list)
 
     @property
     def ok(self) -> bool:
-        """没有 error 级问题就算校验通过（warning 可以存在）。"""
+        """没有 error 级问题就算校验通过。"""
         return not any(issue.level == "error" for issue in self.issues)
 
     @property
@@ -83,20 +46,7 @@ class ConfigValidationResult:
         self.issues.append(ConfigIssue(level="warning", category=category, item=item, message=message))
 
     def to_dict(self) -> dict[str, object]:
-        """
-        转成字典，方便通过 /api/health 接口以 JSON 形式返回给前端或运维脚本。
-
-        返回结构：
-            {
-                "ok": True/False,
-                "error_count": 0,
-                "warning_count": 0,
-                "issues": [
-                    {"level": "error", "category": "LLM", "item": "OPENAI_API_KEY", "message": "..."},
-                    ...
-                ]
-            }
-        """
+        """转成字典，方便通过 API 以 JSON 形式返回。"""
         return {
             "ok": self.ok,
             "error_count": self.error_count,
@@ -113,15 +63,7 @@ class ConfigValidationResult:
         }
 
     def report(self) -> str:
-        """
-        生成人类可读的文本报告（用于在终端启动时打印）。
-
-        示例输出：
-            ===== 畅游中国 · 配置校验报告 =====
-            ✅ 校验通过（0 错误 / 1 警告）
-            ---- 警告项 ----
-              [RAG] rerank.enabled: 当前未启用 Rerank，检索质量可能下降
-        """
+        """生成人类可读的文本报告。"""
         lines: list[str] = []
         lines.append("===== 畅游中国 · 配置校验报告 =====")
         status_icon = "✅" if self.ok else "❌"
@@ -149,34 +91,19 @@ class ConfigValidationResult:
 
 
 def _looks_like_placeholder(value: str, placeholder: str) -> bool:
-    """
-    简单判断：配置值是不是用户还没改的占位符。
-
-    判断规则（宽松）：
-        - 去掉首尾空格后，全部是大写字母 + 数字 + 下划线（形如 YOUR_XXX_KEY）
-        - 或显式等于我们约定的占位符字符串
-    """
+    """判断配置值是不是用户还没改的占位符。"""
     normalized = (value or "").strip()
     if not normalized:
         return True
     if normalized == placeholder:
         return True
-    # 启发式：全大写 + 含 YOUR 字样 = 基本可以认为是占位符
     if normalized.isupper() and "YOUR" in normalized:
         return True
     return False
 
 
-# ==================== 分模块校验函数 ====================
-
 def _check_llm(result: ConfigValidationResult) -> None:
-    """
-    校验 LLM 聊天模型配置。
-
-    检查项：
-        1. 环境变量 OPENAI_API_KEY 是否设置且不是占位符
-        2. rag.yml 中 llm.model_name / chat_model_name 是否有值
-    """
+    """校验 LLM 聊天模型配置。"""
     category = "LLM"
 
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
@@ -206,14 +133,7 @@ def _check_llm(result: ConfigValidationResult) -> None:
 
 
 def _check_weather(result: ConfigValidationResult) -> None:
-    """
-    校验和风天气工具配置（可降级：缺配置不阻断启动，只打 warning）。
-
-    降级原因：
-        天气工具属于"可选增强能力"。缺 API Key 时，聊天仍可用，
-        Agent 会通过 RAG 知识库中的旅行攻略、景点信息回答（或直接提示"未配置天气"），
-        而不是整个服务无法启动。这种极端情况。
-    """
+    """校验和风天气工具配置（可降级）。"""
     category = "天气"
 
     env_key = os.getenv("WEATHER_API_KEY", "").strip()
@@ -238,9 +158,7 @@ def _check_weather(result: ConfigValidationResult) -> None:
 
 
 def _check_train(result: ConfigValidationResult) -> None:
-    """
-    校验火车票查询工具配置（可降级：缺配置不阻断启动）。
-    """
+    """校验火车票查询工具配置（可降级）。"""
     category = "交通"
 
     env_appcode = os.getenv("ALIYUN_TRAIN_APPCODE", "").strip()
@@ -255,14 +173,7 @@ def _check_train(result: ConfigValidationResult) -> None:
 
 
 def _check_database(result: ConfigValidationResult) -> None:
-    """
-    校验数据库配置。
-
-    检查逻辑：
-        - DATABASE_TYPE 必须为 mysql（项目已锁定 MySQL，不再支持 JSON/SQLite 回退）
-        - DATABASE_TYPE 缺失或非 mysql 时阻断启动（error）
-        - MySQL 连接配置（host/port/user/password/database）任一缺失都阻断启动
-    """
+    """校验数据库配置。"""
     category = "数据库"
     db_type = os.getenv("DATABASE_TYPE", "").lower()
 
@@ -316,14 +227,7 @@ def _check_database(result: ConfigValidationResult) -> None:
 
 
 def _check_rag(result: ConfigValidationResult) -> None:
-    """
-    校验 RAG 相关配置（可降级：缺配置不阻断启动）。
-
-    降级逻辑：
-        - DASHSCOPE_API_KEY 缺失：向量嵌入和 Rerank 都不可用 → RAG 工具会
-          直接返回"未检索到资料"类提示，但纯 LLM 对话依旧可用。
-        - Rerank 未启用 / 参数异常：只影响检索排序质量，不影响聊天链路。
-    """
+    """校验 RAG 相关配置（可降级）。"""
     category = "RAG"
 
     dashscope_key = os.getenv("DASHSCOPE_API_KEY", "").strip()
@@ -405,18 +309,8 @@ def _check_rag(result: ConfigValidationResult) -> None:
         )
 
 
-# ==================== 对外主入口 ====================
-
 def validate_all_configs() -> ConfigValidationResult:
-    """
-    执行全部配置校验，返回汇总结果。
-
-    使用示例：
-        result = validate_all_configs()
-        print(result.report())
-        if not result.ok:
-            sys.exit(1)
-    """
+    """执行全部配置校验，返回汇总结果。"""
     result = ConfigValidationResult()
     _check_llm(result)
     _check_weather(result)
@@ -426,8 +320,6 @@ def validate_all_configs() -> ConfigValidationResult:
     return result
 
 
-# 当直接运行本文件时，执行一次完整校验并打印报告
-# 运行命令：python -m utils.config_validator
 if __name__ == "__main__":
     validation_result = validate_all_configs()
     print(validation_result.report())

@@ -1,13 +1,4 @@
-"""
-后端 API 主入口文件
-功能：基于 FastAPI 框架搭建 Web 服务，向外暴露聊天接口，把 LangGraph ReAct Agent 的能力提供给前端页面调用
-核心流程：
-    1. 接收前端发来的用户消息
-    2. 通过 MemoryService 构建用户记忆上下文
-    3. 调用 ReactAgent 流式生成 AI 回复
-    4. 把对话消息存入会话历史，把用户偏好存入长期记忆
-    5. 以 SSE（Server-Sent Events）流式格式把回复返回给前端
-"""
+"""后端 API 主入口文件。"""
 from __future__ import annotations
 
 import json
@@ -24,19 +15,9 @@ from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-# ============================================================
-# 【关键：先配置校验，再导入任何重组件】
-# ============================================================
-# 顺序很重要：
-#   1. config_handler 被 config_validator 间接导入时 → 最先执行 load_dotenv(.env)
-#   2. config_validator.validate_all_configs() → 读 os.environ 做静态校验
-#   3. 只有校验通过（LLM 必需项未缺失），才继续往下 import ReactAgent / MemoryService
-#      等重组件，避免在 import 阶段就因为缺配置崩溃
-# ============================================================
 from utils.config_validator import validate_all_configs
 from utils.logger_handler import logger
 
-# ---------- 步骤 1：启动配置校验（fail-fast：LLM 缺配置直接 sys.exit） ----------
 _startup_validation = validate_all_configs()
 logger.info(
     "[启动校验] 执行配置校验：%d 错误 / %d 警告",
@@ -60,10 +41,7 @@ else:
 
 _SERVICE_STARTED_AT = datetime.now(timezone.utc).isoformat()
 
-# ---------- 步骤 2：校验通过后，再导入重组件 ----------
-# ReactAgent → agent_tools → RagSummarizeService（懒加载）、model.factory（模块级单例）
-# MemoryService / ConversationService 都是在 get_xxx() 时才真正做初始化
-from agent.react_agent import ReactAgent  # noqa: E402  (故意延迟导入)
+from agent.react_agent import ReactAgent  # noqa: E402
 from agent.tools.tool_health import check_all_tool_health  # noqa: E402
 from conversation.service import ConversationService  # noqa: E402
 from memory.identity import resolve_conversation_identity  # noqa: E402
@@ -77,33 +55,14 @@ logger.info("[数据库] MySQL 连接已初始化")
 
 
 class ChatRequest(BaseModel):
-    """
-    聊天请求的数据格式定义
-    对应前端 POST /api/chat/stream 接口时提交的 JSON 数据结构
-
-    属性说明：
-        message:    用户输入的聊天内容（不能为空字符串，最小长度 1）
-        session_id: 会话标识，前端用于恢复当前会话（例如刷新页面后继续同一段对话）
-                    传 None 时后端会自动生成一个新的 session_id
-        user_id:    用户标识，当前项目默认是本地单用户模式
-                    预留此字段，方便将来扩展为多用户隔离（每个用户有独立的记忆和会话）
-    """
+    """聊天请求的数据格式定义。"""
     message: str = Field(..., min_length=1, description="用户输入的聊天内容")
     session_id: str | None = Field(default=None, description="会话标识，用于恢复当前会话的短期记忆")
     user_id: str | None = Field(default=None, description="用户标识，当前默认本地单用户，预留多用户隔离")
 
 
 class HealthResponse(BaseModel):
-    """
-    健康检查接口的返回数据格式
-    用于前端或运维人员快速判断后端服务是否正常启动
-
-    字段说明：
-        status         : 服务整体状态，ok=可正常接收请求，degraded=部分工具不可用但仍可聊天
-        config         : 配置校验结果（是否缺少 API Key 等）
-        tools          : 各工具本地健康状态（RAG/天气/交通等是否初始化完成）
-        started_at     : 服务启动时间（ISO 格式）
-    """
+    """健康检查接口的返回数据格式。"""
     status: Literal["ok", "degraded"]
     config: dict[str, object]
     tools: list[dict[str, object]]
@@ -111,61 +70,31 @@ class HealthResponse(BaseModel):
 
 
 class ToolHealthResponse(BaseModel):
-    """
-    工具健康检查接口的返回格式（单独暴露，便于监控工具只扫工具这一项）。
-    """
+    """工具健康检查接口的返回格式。"""
     ok: bool
     items: list[dict[str, object]]
 
 
 @lru_cache(maxsize=1)
 def get_agent() -> ReactAgent:
-    """
-    用单例模式创建并返回 ReAct Agent 实例
-    为什么用 @lru_cache：
-        - Agent 初始化比较耗时（要加载 LLM、向量库等）
-        - 整个服务进程只需要一个 Agent 实例即可，所有请求共用
-        - maxsize=1 保证返回的始终是同一个实例（单例效果）
-    """
+    """单例模式创建并返回 ReAct Agent 实例。"""
     return ReactAgent()
 
 
 @lru_cache(maxsize=1)
 def get_memory_service() -> MemoryService:
-    """
-    用单例模式创建并返回记忆服务实例
-    记忆服务负责：从对话中提取用户偏好 → 存入 SQLite → 下次对话时检索相关记忆
-    """
+    """单例模式创建并返回记忆服务实例。"""
     return MemoryService()
 
 
 @lru_cache(maxsize=1)
 def get_conversation_service() -> ConversationService:
-    """
-    用单例模式创建并返回会话服务实例
-    会话服务负责：把每一轮的「用户消息 + AI 回复」以 JSON 文件形式保存下来
-    前端可以查看历史会话列表、进入某段会话查看详细消息、删除会话
-    """
+    """单例模式创建并返回会话服务实例。"""
     return ConversationService()
 
 
 def sse_event(event: str, data: dict[str, object]) -> str:
-    """
-    把事件名和数据包装成符合 SSE（Server-Sent Events）协议的字符串格式
-    SSE 是前端实现流式打字机效果的关键：后端一次只吐一小段文字，前端逐段追加显示
-
-    SSE 格式规范：
-        - 每一行以 "key: value" 形式书写
-        - event 指定事件名（前端通过 eventSource.addEventListener 监听）
-        - data 指定事件携带的 JSON 数据，必须是字符串
-        - 两个事件之间用一个空行分隔（末尾两个 \n）
-
-    参数：
-        event: 事件名称，目前使用的事件有：start / token / done / error
-        data:  事件对应的业务数据字典，会被序列化为 JSON 字符串
-
-    返回：符合 SSE 协议的字符串
-    """
+    """把事件名和数据包装成 SSE 协议格式。"""
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
@@ -350,8 +279,6 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
             },
         )
     except Exception as exc:
-        # 任何异常都统一包装成 SSE error 事件返回给前端
-        # 这样前端不会因为报错而断开连接，用户也能看到友好的错误提示
         logger.error(f"[chat_stream]流式响应失败：{str(exc)}", exc_info=True)
         error_msg = "旅行者 Agent暂时不可用，请稍后重试"
         if "Upstream service temporarily unavailable" in str(exc):
@@ -361,16 +288,12 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
         yield sse_event("error", {"message": error_msg})
 
 
-# ==================== FastAPI 应用初始化 ====================
 app = FastAPI(
     title="旅行者 Agent API",
     description="基于 FastAPI 暴露 LangGraph ReAct Agent 的聊天接口（含配置校验 + 工具健康状态）",
     version="0.2.0",
 )
 
-# 添加 CORS（跨域）中间件
-# 因为前端 Vite 开发服务器运行在 5173 端口，后端运行在另一个端口
-# 如果不加 CORS 配置，浏览器会阻止前端请求后端接口
 app.add_middleware(
     CORSMiddleware,
     allow_origins=[
@@ -382,15 +305,10 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# 计算项目根目录路径
-# Path(__file__).resolve() 拿到当前 main.py 文件的绝对路径
-# parents[1] 往上两级（从 backend 目录回到项目根）
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 FRONTEND_ASSETS = FRONTEND_DIST / "assets"
 
-# 如果前端已经打包（npm run build 会生成 dist 目录），就直接挂载静态文件
-# 这样启动后端后，访问根路径 "/" 就能看到前端页面，不需要再单独启动前端服务
 if FRONTEND_DIST.exists():
     if FRONTEND_ASSETS.exists():
         app.mount(
@@ -401,27 +319,13 @@ if FRONTEND_DIST.exists():
 
     @app.get("/", include_in_schema=False)
     def frontend_index() -> FileResponse:
-        """返回前端打包后的首页 HTML"""
+        """返回前端打包后的首页 HTML。"""
         return FileResponse(FRONTEND_DIST / "index.html")
 
 
-# ==================== HTTP 接口定义 ====================
-
 @app.get("/api/health", response_model=HealthResponse)
 def health() -> HealthResponse:
-    """
-    健康检查接口（已扩展为聚合接口）
-
-    返回三大块信息：
-        1. status  : 整体服务状态，ok=所有工具健康，degraded=部分工具异常但聊天仍可用
-        2. config  : 启动时配置校验结果（LLM/天气/交通/RAG 四组，含 error/warning 列表）
-        3. tools   : 各工具本地健康快照（是否初始化、配置是否存在）
-        4. started_at : 服务启动时间，用于判断是否经历了重启
-
-    用法：
-        - 浏览器直接访问 http://后端地址/api/health 查看完整报告
-        - 运维监控脚本可通过 status!="ok" 触发告警
-    """
+    """健康检查聚合接口。"""
     tool_items = [item.to_dict() for item in check_all_tool_health()]
     all_tools_ok = all(item.get("ok", False) for item in tool_items)
     config_ok = _startup_validation.ok
@@ -436,13 +340,7 @@ def health() -> HealthResponse:
 
 @app.get("/api/tools/health", response_model=ToolHealthResponse)
 def tools_health() -> ToolHealthResponse:
-    """
-    工具健康检查独立接口（轻量版，便于监控系统只关心工具可用性时调用）
-
-    返回：
-        ok    : 所有注册工具都健康时为 True，有任一工具异常为 False
-        items : 每个工具的详细检查结果（tool 名称 / ok 布尔值 / message 说明）
-    """
+    """工具健康检查独立接口。"""
     tool_items = [item.to_dict() for item in check_all_tool_health()]
     all_ok = all(item.get("ok", False) for item in tool_items)
     return ToolHealthResponse(ok=all_ok, items=tool_items)
@@ -450,13 +348,7 @@ def tools_health() -> ToolHealthResponse:
 
 @app.post("/api/chat/stream")
 def chat_stream(request: ChatRequest) -> StreamingResponse:
-    """
-    聊天流式接口（POST）
-    这是前端主要调用的接口：用户输入一句话 → 后端以 SSE 流式返回 AI 回复
-
-    media_type="text/event-stream"：告诉浏览器这是 SSE 格式的响应
-    三个 header 是配合 Nginx 等反向代理用的，防止流式响应被代理服务器缓冲成一大段才吐给前端
-    """
+    """聊天流式接口（POST）。"""
     return StreamingResponse(
         stream_agent_response(request),
         media_type="text/event-stream",
@@ -468,10 +360,8 @@ def chat_stream(request: ChatRequest) -> StreamingResponse:
     )
 
 
-# ==================== 以下是「历史会话管理」接口的返回数据结构 ====================
-
 class ConversationMessageResponse(BaseModel):
-    """单条聊天消息的返回格式"""
+    """单条聊天消息的返回格式。"""
     id: str
     role: str
     content: str
@@ -479,7 +369,7 @@ class ConversationMessageResponse(BaseModel):
 
 
 class ConversationSummaryResponse(BaseModel):
-    """会话摘要（用于会话列表页，只显示标题、时间、消息数量，不显示每条消息内容）"""
+    """会话摘要返回格式。"""
     session_id: str
     user_id: str
     title: str
@@ -489,7 +379,7 @@ class ConversationSummaryResponse(BaseModel):
 
 
 class ConversationDetailResponse(BaseModel):
-    """会话详情（进入某个会话后使用，返回完整的消息列表）"""
+    """会话详情返回格式。"""
     session_id: str
     user_id: str
     title: str
@@ -499,30 +389,20 @@ class ConversationDetailResponse(BaseModel):
 
 
 class ConversationDeleteResponse(BaseModel):
-    """删除会话的返回格式"""
+    """删除会话的返回格式。"""
     deleted: bool
 
 
 @app.get("/api/conversations", response_model=list[ConversationSummaryResponse])
 def list_conversations(user_id: str) -> list[ConversationSummaryResponse]:
-    """
-    获取某个用户的所有会话列表（GET）
-    参数 user_id 通过 URL 查询参数传入：/api/conversations?user_id=xxx
-    按会话最后更新时间倒序排列，最新的对话排在最前面
-    """
+    """获取某个用户的所有会话列表。"""
     records = get_conversation_service().list_conversations(user_id=user_id)
     return [ConversationSummaryResponse(**record.__dict__) for record in records]
 
 
 @app.get("/api/conversations/{session_id}", response_model=ConversationDetailResponse)
 def get_conversation(session_id: str, user_id: str) -> ConversationDetailResponse:
-    """
-    获取某段会话的完整详情（GET）
-    参数：
-        session_id: 放在 URL 路径里，例如 /api/conversations/abc123
-        user_id:    放在 URL 查询参数里，用于校验用户是否有权查看这段会话
-    如果会话不存在就返回 404 错误
-    """
+    """获取某段会话的完整详情。"""
     record = get_conversation_service().get_conversation(
         user_id=user_id,
         session_id=session_id,
@@ -542,10 +422,7 @@ def get_conversation(session_id: str, user_id: str) -> ConversationDetailRespons
 
 @app.delete("/api/conversations/{session_id}", response_model=ConversationDeleteResponse)
 def delete_conversation(session_id: str, user_id: str) -> ConversationDeleteResponse:
-    """
-    删除某段会话（DELETE）
-    会把对应的 JSON 文件从磁盘上删除，删除后的会话无法恢复
-    """
+    """删除某段会话。"""
     return ConversationDeleteResponse(
         deleted=get_conversation_service().delete_conversation(
             user_id=user_id,
@@ -554,10 +431,8 @@ def delete_conversation(session_id: str, user_id: str) -> ConversationDeleteResp
     )
 
 
-# ==================== 以下是「长期记忆管理」接口的返回数据结构 ====================
-
 class MemoryItemResponse(BaseModel):
-    """单条长期记忆记录的返回格式"""
+    """单条长期记忆记录的返回格式。"""
     id: str
     user_id: str
     type: str
@@ -587,35 +462,25 @@ class MemoryUpdateRequest(BaseModel):
 
 
 class MemoryDeleteResponse(BaseModel):
-    """删除单条记忆的返回格式"""
+    """删除单条记忆的返回格式。"""
     deleted: bool
 
 
 class MemoryClearResponse(BaseModel):
-    """清空某用户所有记忆的返回格式，deleted_count 表示一共删掉了多少条"""
+    """清空某用户所有记忆的返回格式。"""
     deleted_count: int
 
 
 @app.get("/api/memory", response_model=list[MemoryItemResponse])
 def list_memories(user_id: str, limit: int = 20, active_only: bool = False) -> list[MemoryItemResponse]:
-    """
-    列出某个用户的长期记忆列表（GET）
-    参数：
-        user_id: 用户 ID
-        limit:   最多返回多少条，默认 20 条，防止数据太多影响页面渲染
-        active_only: 是否只查看会被 Agent 使用的 active 记忆，默认 False 便于治理全部记忆
-    """
+    """列出某个用户的长期记忆列表。"""
     records = get_memory_service().store.list_memories(user_id=user_id, limit=limit, active_only=active_only)
     return [MemoryItemResponse(**record.__dict__) for record in records]
 
 
 @app.patch("/api/memory/{memory_id}", response_model=MemoryItemResponse)
 def update_memory(memory_id: str, request: MemoryUpdateRequest) -> MemoryItemResponse:
-    """
-    编辑单条长期记忆（PATCH）
-    支持修改内容、置信度、状态、生命周期、过期时间和治理元数据。
-    状态说明：active=参与检索，paused=暂停使用，archived=归档保留。
-    """
+    """编辑单条长期记忆（PATCH）。"""
     expires_at = request.expires_at
     if "expires_at" in request.model_fields_set and expires_at is None:
         expires_at = ""
@@ -636,17 +501,11 @@ def update_memory(memory_id: str, request: MemoryUpdateRequest) -> MemoryItemRes
 
 @app.delete("/api/memory/{memory_id}", response_model=MemoryDeleteResponse)
 def delete_memory(memory_id: str) -> MemoryDeleteResponse:
-    """
-    删除单条长期记忆（DELETE）
-    用 memory_id 精确匹配删除
-    """
+    """删除单条长期记忆。"""
     return MemoryDeleteResponse(deleted=get_memory_service().store.delete_memory(memory_id))
 
 
 @app.delete("/api/memory", response_model=MemoryClearResponse)
 def clear_memories(user_id: str) -> MemoryClearResponse:
-    """
-    清空某个用户的全部长期记忆（DELETE）
-    用于调试或用户主动「清除所有偏好」场景
-    """
+    """清空某个用户的全部长期记忆。"""
     return MemoryClearResponse(deleted_count=get_memory_service().store.clear_user_memories(user_id))

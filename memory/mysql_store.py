@@ -1,3 +1,5 @@
+"""MySQL 记忆存储实现模块。"""
+
 from __future__ import annotations
 
 import json

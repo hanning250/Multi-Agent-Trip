@@ -1,10 +1,4 @@
-"""RAG 向量存储服务。
-
-职责边界：
-- Chroma 只负责向量数据的写入、删除和检索。
-- DocumentRegistryStore 负责记录文档处理状态、处理参数版本和重复文档关系。
-- 本模块负责把“文件扫描 → 内容哈希 → 文档解析 → 分片 → 向量写入 → registry 更新”串成幂等流程。
-"""
+"""RAG 向量存储服务：文件扫描 → 解析 → 分片 → 向量写入 → 幂等更新。"""
 
 from __future__ import annotations
 import os
@@ -93,16 +87,7 @@ class VectorStoreService:
         self.embedding_version = EMBEDDING_VERSION
 
     def get_retriever(self):
-        """获取向量检索器对象。
-
-        检索条数 k 的读取优先级（修复 P2：让 rag.top_k 真正生效）：
-            1. 优先读取 rag_conf["rag"]["top_k"]（新配置，面向 RAG 召回策略）
-            2. 读不到则回退到 chroma_conf["k"]（旧配置，保持向后兼容）
-
-        为什么把 top_k 放在 rag.yml 而不是 chroma.yml：
-            k 属于「RAG 召回策略」而不是「向量库参数」，与 max_context_tokens 是配套的，
-            放在 rag.yml 里便于一起调整（先按 top_k 扩大召回池，再按 token 预算裁剪）。
-        """
+        """获取向量检索器。top_k 优先读 rag.top_k，回退到 chroma.k。"""
         rag_config = rag_conf.get("rag", {})
         top_k = rag_config.get("top_k")
         if top_k is None or top_k <= 0:
