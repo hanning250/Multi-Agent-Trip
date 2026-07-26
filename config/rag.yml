@@ -21,7 +21,7 @@ rag:
   max_context_tokens: 12000
   # 检索返回的文档数量上限（优先级：先按 top_k 检索，再按 max_context_tokens 裁剪）
   # 注意：如果配置了下面 retrieval.final_top_k，则以 final_top_k 为准（更细粒度）
-  top_k: 6
+  top_k: 4
 
 # ===== 新增：Hybrid Recall + Rerank 全链路配置 =====
 # 参考计划书「配置设计」章节，每个字段都有默认值，修改时请同步参考各模块注释
@@ -40,7 +40,7 @@ retrieval:
   # 融合后送给 Rerank API 的候选数上限（控制 API 开销，计划书推荐 30）
   fusion_top_k: 30
   # ScoreGuard 最终输出的候选数上限（真正进入 LLM 上下文的条数上限）
-  final_top_k: 6
+  final_top_k: 4
 
 # BM25 关键词召回
 bm25:
