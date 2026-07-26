@@ -18,8 +18,15 @@ uvicorn==0.51.0
 pydantic==2.13.4
 
 # Document processing
-pypdf==5.1.0
 pyyaml==6.0.2
+
+# OCR（扫描版/图片型 PDF 文字识别）
+# paddlepaddle：PaddleOCR 的运行时依赖（PaddleOCR 不会自动安装它）
+# paddleocr：PaddleOCR 原版，中文识别效果好，含 PP-Structure 版面分析
+# PyMuPDF：把 PDF 页面渲染为图片供 OCR 识别（import 名为 fitz）
+paddlepaddle==2.6.1
+paddleocr==2.7.0.3
+PyMuPDF==1.24.10
 
 # OpenAI-compatible API
 openai==1.54.4

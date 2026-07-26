@@ -118,7 +118,7 @@
 | 后端 | FastAPI + Uvicorn + Pydantic v2 + SSE |
 | 前端 | React 18 + TypeScript + Vite |
 | 持久化 | SQLAlchemy 2.x + Alembic + MySQL |
-| 文档处理 | PyPDF + RecursiveCharacterTextSplitter |
+| 文档处理 | PP-Structure + PyMuPDF + RecursiveCharacterTextSplitter |
 | 配置 | YAML 驱动（`config/rag.yml`、`config/chroma.yml`、`config/prompts.yml`） |
 
 ## 快速开始

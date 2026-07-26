@@ -11,7 +11,10 @@ chunk_overlap : 20
 separators : ["\n\n","。",".","?","？","!"," ",""]
 
 # 解析器版本号：修改 PDF/TXT 加载逻辑时同步升级
-parser_version : "1.0"
+# 1.0 → 1.1：PDF 加载新增 OCR 回退（扫描版 PDF 由 PaddleOCR 识别文字）
+# 1.1 → 1.2：回退升级为 PP-Structure 版面分析（支持图文混排/表格/双栏）
+# 1.2 → 1.3：修复 fitz.open password；双栏阅读顺序；固定使用 PP-Structure 解析 PDF
+parser_version : "1.3"
 # embedding 版本号：更换 embedding 计算方式时同步升级
 embedding_version : "1.0"
 

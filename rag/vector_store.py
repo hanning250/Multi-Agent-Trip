@@ -15,6 +15,12 @@ from langchain_core.documents import Document
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
 from model.factory import embed_model
+from rag.document_normalizer import (
+    ChunkBindingContext,
+    bind_chunk_metadata,
+    normalize_chunks,
+    normalize_documents,
+)
 from rag.document_registry import (
     DocumentRegistryStore,
     EMBEDDING_VERSION,
@@ -25,8 +31,8 @@ from rag.document_registry import (
 from utils.config_handler import chroma_conf, rag_conf
 from utils.file_handler import (
     get_file_sha256_hex,
+    layout_pdf_loader,
     listdir_with_allowed_type,
-    pdf_loader,
     txt_loader,
 )
 from utils.logger_handler import logger
@@ -76,7 +82,7 @@ class VectorStoreService:
             length_function=len,
         )
         self.registry = DocumentRegistryStore()
-        self.parser_version = PARSER_VERSION
+        self.parser_version = self._build_parser_signature()
         self.chunking_version = build_chunking_version(
             chunk_size=int(chroma_conf["chunk_size"]),
             chunk_overlap=int(chroma_conf["chunk_overlap"]),
@@ -103,6 +109,10 @@ class VectorStoreService:
         return self.vector_store.as_retriever(search_kwargs={"k": int(top_k)})
 
     @staticmethod
+    def _build_parser_signature() -> str:
+        return f"{PARSER_VERSION};pdf_loader=pp_structure;normalizer=1.0"
+
+    @staticmethod
     def _resolve_embedding_model_name() -> str:
         return str(
             getattr(embed_model, "model", None)
@@ -117,7 +127,7 @@ class VectorStoreService:
         if suffix.endswith(".txt"):
             return txt_loader(read_path)
         if suffix.endswith(".pdf"):
-            return pdf_loader(read_path)
+            return layout_pdf_loader(read_path)
         return []
 
     def _same_processing_signature(self, record: dict | None, *, content_hash: str) -> bool:
@@ -287,9 +297,9 @@ class VectorStoreService:
                     )
                     continue
 
-                documents = self._get_file_documents(raw_path)
+                documents = normalize_documents(self._get_file_documents(raw_path))
                 if not documents:
-                    logger.warning(f"[加载知识库]{source_path} 内没有有效文本内容，跳过")
+                    logger.warning(f"[加载知识库]{source_path} 清洗后没有有效文本内容，跳过")
                     self._mark_failed_if_needed(
                         document_id=document_id,
                         source_path=source_path,
@@ -298,9 +308,9 @@ class VectorStoreService:
                     )
                     continue
 
-                split_document = self.spliter.split_documents(documents)
+                split_document = normalize_chunks(self.spliter.split_documents(documents))
                 if not split_document:
-                    logger.warning(f"[加载知识库]{source_path} 分片后没有有效文本内容，跳过")
+                    logger.warning(f"[加载知识库]{source_path} 分片清洗后没有有效文本内容，跳过")
                     self._mark_failed_if_needed(
                         document_id=document_id,
                         source_path=source_path,
@@ -316,20 +326,20 @@ class VectorStoreService:
                     embedding_model=self.embedding_model_name,
                     embedding_version=self.embedding_version,
                 )
-                chunk_ids: list[str] = []
-                for idx, doc in enumerate(split_document):
-                    chunk_id = build_chunk_id(document_id, document_version, idx)
-                    chunk_ids.append(chunk_id)
-                    doc.metadata.update(
-                        {
-                            "chunk_id": chunk_id,
-                            "document_id": document_id,
-                            "document_version": document_version,
-                            "chunk_index": idx,
-                            "source_path": source_path,
-                            "content_hash": content_hash,
-                        }
-                    )
+                split_document, chunk_ids = bind_chunk_metadata(
+                    split_document,
+                    context=ChunkBindingContext(
+                        document_id=document_id,
+                        document_version=document_version,
+                        source_path=source_path,
+                        content_hash=content_hash,
+                        parser_version=self.parser_version,
+                        chunking_version=self.chunking_version,
+                        embedding_model=self.embedding_model_name,
+                        embedding_version=self.embedding_version,
+                    ),
+                    build_chunk_id=build_chunk_id,
+                )
 
                 try:
                     batch_size = 10
