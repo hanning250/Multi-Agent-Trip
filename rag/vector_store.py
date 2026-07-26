@@ -7,7 +7,8 @@
 """
 
 from __future__ import annotations
-
+import os
+os.environ["ANONYMIZED_TELEMETRY"] = "False"
 import hashlib
 
 from langchain_chroma import Chroma
@@ -31,8 +32,8 @@ from rag.document_registry import (
 from utils.config_handler import chroma_conf, rag_conf
 from utils.file_handler import (
     get_file_sha256_hex,
-    layout_pdf_loader,
     listdir_with_allowed_type,
+    pdf_loader,
     txt_loader,
 )
 from utils.logger_handler import logger
@@ -110,7 +111,8 @@ class VectorStoreService:
 
     @staticmethod
     def _build_parser_signature() -> str:
-        return f"{PARSER_VERSION};pdf_loader=pp_structure;normalizer=1.0"
+        vlm_model = chroma_conf.get("vlm", {}).get("model_name", "qwen-vl-ocr")
+        return f"{PARSER_VERSION};pdf_loader=vlm;vlm_model={vlm_model};normalizer=1.0"
 
     @staticmethod
     def _resolve_embedding_model_name() -> str:
@@ -127,7 +129,7 @@ class VectorStoreService:
         if suffix.endswith(".txt"):
             return txt_loader(read_path)
         if suffix.endswith(".pdf"):
-            return layout_pdf_loader(read_path)
+            return pdf_loader(read_path)
         return []
 
     def _same_processing_signature(self, record: dict | None, *, content_hash: str) -> bool:

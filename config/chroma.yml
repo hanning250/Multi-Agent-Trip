@@ -10,11 +10,24 @@ chunk_size : 200
 chunk_overlap : 20
 separators : ["\n\n","。",".","?","？","!"," ",""]
 
+# VLM PDF 解析配置（使用云端视觉大模型提取 PDF 文本）
+vlm:
+  # VLM 模型名称（DashScope 通义千问视觉模型）
+  #   qwen-vl-ocr   : 专门做 OCR 文字提取，精准度高
+  #   qwen-vl-plus  : 通用视觉理解，版面结构识别更好
+  model_name: qwen-vl-ocr
+  # 生成细节程度（detailed=详细，concise=简洁）
+  detail_level: detailed
+  # API 地址（默认跟 embedding 同一个 MaaS 兼容地址）
+  base_url: https://ws-yhwshpcezu6wk5m3.cn-beijing.maas.aliyuncs.com/compatible-mode/v1
+
 # 解析器版本号：修改 PDF/TXT 加载逻辑时同步升级
 # 1.0 → 1.1：PDF 加载新增 OCR 回退（扫描版 PDF 由 PaddleOCR 识别文字）
 # 1.1 → 1.2：回退升级为 PP-Structure 版面分析（支持图文混排/表格/双栏）
 # 1.2 → 1.3：修复 fitz.open password；双栏阅读顺序；固定使用 PP-Structure 解析 PDF
-parser_version : "1.3"
+# 1.3 → 1.4：新增 VLM 视觉解析方案
+# 1.4 → 2.0：彻底移除 PP-Structure，全面切换为 VLM+OCR 方案
+parser_version : "2.0"
 # embedding 版本号：更换 embedding 计算方式时同步升级
 embedding_version : "1.0"
 

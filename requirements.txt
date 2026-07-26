@@ -1,4 +1,6 @@
 # LangChain core
+numpy==1.26.4
+scipy==1.12.0
 langchain==0.3.7
 langchain-core==0.3.18
 langchain-community==0.3.7
@@ -19,13 +21,6 @@ pydantic==2.13.4
 
 # Document processing
 pyyaml==6.0.2
-
-# OCR（扫描版/图片型 PDF 文字识别）
-# paddlepaddle：PaddleOCR 的运行时依赖（PaddleOCR 不会自动安装它）
-# paddleocr：PaddleOCR 原版，中文识别效果好，含 PP-Structure 版面分析
-# PyMuPDF：把 PDF 页面渲染为图片供 OCR 识别（import 名为 fitz）
-paddlepaddle==2.6.1
-paddleocr==2.7.0.3
 PyMuPDF==1.24.10
 
 # OpenAI-compatible API
@@ -49,7 +44,7 @@ python-dotenv==1.2.2
 mysql-connector-python==9.0.0
 
 # SQLAlchemy ORM 2.x
-sqlalchemy==2.0.37
+sqlalchemy==2.0.35
 
 # Alembic 数据库迁移
 alembic==1.13.2
