@@ -1,0 +1,51 @@
+# 记忆体系配置（分层记忆 + Redis 持久化
+# 偏好顾问：拼给 Header/专家的 memory_context 超过此字符数时触发图内压缩
+# 说明：与 llm.yml 的 context_window（tokens）不同，这是字符级软阈值，远小于模型窗口，用于提前压缩。
+context_compress_char_threshold: 12000
+
+hierarchy:
+  # L0 工作记忆（进程内，请求级）
+  l0_working_window: 2              # 进程内保留最近几轮
+  # L1 短期记忆（Redis 会话窗口）
+  l1_window_size: 20              # Redis 保留最近几条消息
+  l1_ttl_seconds: 604800         # 7 天
+  # L2 会话摘要（MySQL）
+  l2_summary_trigger_turns: 10      # 每多少轮触发一次摘要生成
+  l2_summary_max_tokens: 500       # 摘要最大 token
+  # L3 长期记忆（MySQL + 字符串匹配，Phase 3 再上向量）
+  l3_search_top_k: 5               # 检索返回条数
+  l3_cache_ttl_seconds: 600       # Redis 画像缓存 TTL（10 分钟）
+
+# Redis 连接
+redis:
+  url: "redis://localhost:6379/0"
+  max_connections: 20
+  socket_timeout: 3                # 秒，超时即降级
+  socket_connect_timeout: 3
+
+# LangGraph Checkpoint
+checkpoint:
+  ttl_seconds: 604800              # 7 天（会话图状态，避免 Redis 长期堆积）
+  serializer: pickle               # pickle | msgspec（当前用 pickle）
+
+# 行程专家工具预算
+itinerary:
+  max_tool_calls: 8                # 单次 itinerary 专家 invoke 内工具执行上限（含并行）
+
+# 高德/地图 POI 结果缓存（天气不走此缓存）
+map_cache:
+  enabled: true
+  ttl_seconds: 1800                # 30 分钟
+
+# L2 摘要生成模型（与 llm.yml models.summary 对齐；走 DashScope，非 OpenAI）
+summary_model:
+  model_name: "qwen-max"
+  max_output_tokens: 500
+  temperature: 0.3
+
+# 记忆衰减与归档（Phase 5 启用）
+retention:
+  decay_unused_days: 180           # 180 天未使用开始衰减
+  decay_factor: 0.9                # 每次衰减系数
+  archive_after_days: 365          # 365 天未使用归档
+  cleanup_archived_days: 90       # 归档 90 天后物理删除

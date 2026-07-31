@@ -681,6 +681,121 @@ textarea {
   background: rgba(45, 143, 104, 0.08);
 }
 
+.timeline-step--done {
+  border-left-color: var(--primary);
+}
+
+.timeline-step--running {
+  border-left-color: #d4a017;
+}
+
+.agent-progress {
+  margin: 0 0 10px;
+  padding: 12px;
+  border: 1px solid rgba(45, 143, 104, 0.14);
+  border-radius: 16px;
+  background: rgba(248, 252, 250, 0.88);
+}
+
+.agent-progress__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.agent-progress__header strong {
+  color: var(--primary);
+  font-size: 13px;
+}
+
+.agent-progress__header small {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.agent-progress__list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+}
+
+.agent-progress__step {
+  display: grid;
+  gap: 3px;
+  padding: 8px 10px 8px 12px;
+  border-left: 3px solid rgba(45, 143, 104, 0.18);
+  border-radius: 0 10px 10px 0;
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.agent-progress__step--pending {
+  opacity: 0.72;
+}
+
+.agent-progress__step--running {
+  border-left-color: #d4a017;
+  background: rgba(212, 160, 23, 0.08);
+}
+
+.agent-progress__step--done {
+  border-left-color: var(--primary);
+}
+
+.agent-progress__step--failed {
+  border-left-color: #c0392b;
+}
+
+.agent-progress__step-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.agent-progress__step-top strong {
+  color: var(--ink);
+  font-size: 13px;
+}
+
+.agent-progress__step-top span {
+  color: var(--primary);
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.agent-progress__step small,
+.agent-progress__step em {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.45;
+  font-style: normal;
+}
+
+.ask-user-banner {
+  display: grid;
+  gap: 4px;
+  margin: 0 0 10px;
+  padding: 12px 14px;
+  border: 1px solid rgba(212, 160, 23, 0.35);
+  border-radius: 14px;
+  background: rgba(255, 248, 230, 0.92);
+}
+
+.ask-user-banner strong {
+  color: #9a6b00;
+  font-size: 13px;
+}
+
+.ask-user-banner span {
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.55;
+}
+
 .thinking {
   display: inline-flex;
   align-items: center;

@@ -41,12 +41,13 @@ else:
 
 _SERVICE_STARTED_AT = datetime.now(timezone.utc).isoformat()
 
-from agent.react_agent import ReactAgent  # noqa: E402
-from agent.tools.tool_health import check_all_tool_health  # noqa: E402
+from agent.runner import SupervisorRunner  # noqa: E402
+from agent.tools.runtime.tool_health import check_all_tool_health  # noqa: E402
 from conversation.service import ConversationService  # noqa: E402
 from memory.identity import resolve_conversation_identity  # noqa: E402
 from memory.service import MemoryService  # noqa: E402
 from memory.types import MemoryRecord  # noqa: E402
+from memory.orchestrator import MemoryOrchestrator, get_memory_orchestrator  # noqa: E402
 
 from db.base import init_db, validate_db_connection
 init_db()
@@ -76,9 +77,9 @@ class ToolHealthResponse(BaseModel):
 
 
 @lru_cache(maxsize=1)
-def get_agent() -> ReactAgent:
-    """单例模式创建并返回 ReAct Agent 实例。"""
-    return ReactAgent()
+def get_agent() -> SupervisorRunner:
+    """单例模式创建并返回 SupervisorRunner 实例。"""
+    return SupervisorRunner(memory_service=get_memory_service())
 
 
 @lru_cache(maxsize=1)
@@ -93,6 +94,11 @@ def get_conversation_service() -> ConversationService:
     return ConversationService()
 
 
+@lru_cache(maxsize=1)
+def _orch() -> MemoryOrchestrator:
+    return get_memory_orchestrator()
+
+
 def sse_event(event: str, data: dict[str, object]) -> str:
     """把事件名和数据包装成 SSE 协议格式。"""
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
@@ -100,7 +106,6 @@ def sse_event(event: str, data: dict[str, object]) -> str:
 
 
 _TOOL_EXPLAIN_LABELS = {
-    "rag_summarize": ("旅行知识库", "检索旅行攻略与知识库资料"),
     "get_weather": ("天气工具", "查询目的地天气"),
     "get_train_traffic": ("交通工具", "查询火车/高铁车次"),
     "get_current_date": ("日期工具", "确认当前日期"),
@@ -175,56 +180,120 @@ def build_evidence(tool_summaries: dict[str, str], memory_records: list[MemoryRe
     return evidence
 
 
+def _question_already_streamed(chunks: list[str], question: str) -> bool:
+    if not question:
+        return True
+    combined = "".join(chunks)
+    return question in combined or f"{question}\n" in combined
+
+
 def stream_agent_response(request: ChatRequest) -> Iterator[str]:
     identity = resolve_conversation_identity(
         session_id=request.session_id,
         user_id=request.user_id,
     )
     memory_service = get_memory_service()
-    memory_context, used_memory_records = memory_service.build_context_with_records(
-        user_id=identity.user_id,
-        query=request.message,
-    )
+
+    # -------------------- 三层记忆聚合（L1 + L2 + L3）--------------------
+    from db.base import session_scope  # noqa: E402
+    try:
+        with session_scope() as db:
+            working_memory = _orch().build_working_memory(
+                db,
+                session_id=identity.session_id,
+                user_id=identity.user_id,
+                current_query=request.message,
+                include_l3=True,
+            )
+    except Exception as exc:
+        logger.warning("[chat_stream] 三层聚合失败，降级仅 L3：%s", exc)
+        working_memory = None
+
+    if working_memory is not None:
+        memory_context = working_memory.prompt_fragment
+        used_memory_records = working_memory.l3_memories
+        memory_debug_meta = {
+            "l1_count": working_memory.l1_count,
+            "l2_count": working_memory.l2_count,
+            "l3_count": working_memory.l3_count,
+        }
+    else:
+        memory_context, used_memory_records = memory_service.build_context_with_records(
+            user_id=identity.user_id,
+            query=request.message,
+        )
+        memory_debug_meta = None
+
     assistant_chunks: list[str] = []
     used_tool_names: set[str] = set()
     tool_summaries: dict[str, str] = {}
+    writer_explain: dict[str, object] | None = None
 
     try:
-        yield sse_event(
-            "start",
-            {
-                "session_id": identity.session_id,
-                "user_id": identity.user_id,
-            },
-        )
+        start_event_data: dict[str, object] = {
+            "session_id": identity.session_id,
+            "user_id": identity.user_id,
+        }
+        if memory_debug_meta is not None:
+            start_event_data["memory_layers"] = memory_debug_meta
+        yield sse_event("start", start_event_data)
 
-        for agent_event in get_agent().execute_stream_events(
-            request.message,
-            thread_id=identity.thread_id,
-            memory_context=memory_context,
-        ):
-            event_name = str(agent_event.get("event"))
-            data = agent_event.get("data", {})
+        with session_scope() as db:
+            for agent_event in get_agent().execute_stream_events(
+                request.message,
+                thread_id=identity.thread_id,
+                memory_context=memory_context,
+                db=db,
+                memory_service=memory_service,
+                user_id=identity.user_id,
+                session_id=identity.session_id,
+            ):
+                event_name = str(agent_event.get("event"))
+                data = agent_event.get("data", {})
+                if not isinstance(data, dict):
+                    data = {}
 
-            if event_name == "token" and isinstance(data, dict):
-                content = str(data.get("content") or "")
-                if content:
-                    assistant_chunks.append(content)
-                    yield sse_event("token", {"content": content})
-                continue
+                if event_name == "token":
+                    content = str(data.get("content") or "")
+                    if content:
+                        assistant_chunks.append(content)
+                    yield sse_event("token", data)
+                    continue
 
-            if event_name == "tool_status" and isinstance(data, dict):
-                tool_name = str(data.get("tool_name") or "")
-                if tool_name:
-                    used_tool_names.add(tool_name)
-                    summary = str(data.get("summary") or "")
-                    if summary:
-                        tool_summaries[tool_name] = summary
-                yield sse_event("tool_status", data)
-                continue
+                if event_name == "tool_status":
+                    tool_name = str(data.get("tool_name") or "")
+                    if tool_name:
+                        used_tool_names.add(tool_name)
+                        summary = str(data.get("summary") or "")
+                        if summary:
+                            tool_summaries[tool_name] = summary
+                    yield sse_event("tool_status", data)
+                    continue
+
+                if event_name == "agent_done":
+                    if data.get("assignee") == "writer":
+                        explain = data.get("explain")
+                        if isinstance(explain, dict):
+                            writer_explain = explain
+                    yield sse_event("agent_done", data)
+                    continue
+
+                if event_name == "ask_user":
+                    question = str(data.get("question") or "")
+                    yield sse_event("ask_user", data)
+                    if question and not _question_already_streamed(assistant_chunks, question):
+                        token_content = f"{question}\n"
+                        assistant_chunks.append(token_content)
+                        yield sse_event("token", {"content": token_content})
+                    break
+
+                if event_name in {"supervisor_plan", "agent_dispatch"}:
+                    yield sse_event(event_name, data)
+                    continue
 
         assistant_message = "".join(assistant_chunks).strip() or None
-        get_conversation_service().append_turn(
+        # 写入会话表 + 提取 L3（原有逻辑，不变）
+        append_result = get_conversation_service().append_turn(
             user_id=identity.user_id,
             session_id=identity.session_id,
             user_message=request.message,
@@ -236,9 +305,45 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
             assistant_message=assistant_message,
         )
 
-        yield sse_event(
-            "explain_done",
-            {
+        # -------------------- Phase 2 新增：L1 写入 + L2 摘要触发 --------------------
+        user_msg_id: str | None = None
+        assistant_msg_id: str | None = None
+        try:
+            # append_turn 返回的可能是 ConversationDetail/带 messages；尝试从 messages 末尾拿 id
+            if hasattr(append_result, "messages"):
+                msgs = append_result.messages or []
+                for m in reversed(msgs):
+                    role = getattr(m, "role", None)
+                    mid = getattr(m, "id", None)
+                    if role == "assistant" and assistant_msg_id is None:
+                        assistant_msg_id = mid
+                    elif role == "user" and user_msg_id is None:
+                        user_msg_id = mid
+                    if user_msg_id and assistant_msg_id:
+                        break
+        except Exception:
+            pass
+
+        summary_triggered = False
+        try:
+            with session_scope() as db:
+                _turn, summary_triggered = _orch().on_turn_finished(
+                    db,
+                    session_id=identity.session_id,
+                    user_id=identity.user_id,
+                    user_message=request.message,
+                    assistant_message=assistant_message or "",
+                    tool_calls=tool_summaries,
+                    user_msg_id=user_msg_id,
+                    assistant_msg_id=assistant_msg_id,
+                )
+        except Exception as exc:
+            logger.warning("[chat_stream] L1/L2 写入失败（不影响主链路）：%s", exc)
+
+        if writer_explain is not None:
+            explain_done_data = dict(writer_explain)
+        else:
+            explain_done_data = {
                 "capabilities": build_capabilities(used_tool_names, used_memory_records),
                 "evidence": build_evidence(tool_summaries, used_memory_records),
                 "timeline": [
@@ -257,7 +362,7 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
                     {
                         "id": "memory",
                         "title": "结合偏好",
-                        "detail": f"使用了 {len(used_memory_records)} 条相关历史偏好" if used_memory_records else "本次未使用历史偏好",
+                        "detail": f"使用了 L3 {len(used_memory_records)} 条历史偏好" if used_memory_records else "本次未使用长期偏好",
                         "status": "done",
                     },
                     {
@@ -268,16 +373,21 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
                     },
                 ],
                 "memories_used": [memory_to_explain_item(record) for record in used_memory_records],
-            },
-        )
-        yield sse_event(
-            "done",
-            {
-                "session_id": identity.session_id,
-                "user_id": identity.user_id,
-                "stored_memory_count": len(stored_records),
-            },
-        )
+            }
+        if memory_debug_meta is not None:
+            explain_done_data["memory_layers"] = memory_debug_meta
+        if summary_triggered:
+            explain_done_data["memory_summary_auto_generated"] = True
+        yield sse_event("explain_done", explain_done_data)
+
+        done_data: dict[str, object] = {
+            "session_id": identity.session_id,
+            "user_id": identity.user_id,
+            "stored_memory_count": len(stored_records),
+        }
+        if summary_triggered:
+            done_data["memory_summary_auto_generated"] = True
+        yield sse_event("done", done_data)
     except Exception as exc:
         logger.error(f"[chat_stream]流式响应失败：{str(exc)}", exc_info=True)
         error_msg = "旅行者 Agent暂时不可用，请稍后重试"
@@ -290,7 +400,7 @@ def stream_agent_response(request: ChatRequest) -> Iterator[str]:
 
 app = FastAPI(
     title="旅行者 Agent API",
-    description="基于 FastAPI 暴露 LangGraph ReAct Agent 的聊天接口（含配置校验 + 工具健康状态）",
+    description="基于 FastAPI 暴露 LangGraph Supervisor Agent 的聊天接口（含配置校验 + 工具健康状态）",
     version="0.2.0",
 )
 
@@ -469,6 +579,75 @@ class MemoryDeleteResponse(BaseModel):
 class MemoryClearResponse(BaseModel):
     """清空某用户所有记忆的返回格式。"""
     deleted_count: int
+
+
+class MemoryLayersResponse(BaseModel):
+    """三层记忆调试面板响应。"""
+    session_id: str
+    user_id: str
+    l1_count: int
+    l2_count: int
+    l3_count: int
+    l1_turns: list[dict]
+    l2_summaries: list[dict]
+    l3_memories: list[dict]
+    prompt_fragment: str
+
+
+class SessionSummariesResponse(BaseModel):
+    """某会话 L2 摘要列表响应。"""
+    session_id: str
+    user_id: str
+    total: int
+    items: list[dict]
+
+
+@app.get("/api/memory/layers", response_model=MemoryLayersResponse)
+def memory_get_layers(
+    session_id: str,
+    user_id: str,
+    query: str | None = None,
+) -> MemoryLayersResponse:
+    """三层记忆调试面板：聚合展示 L1/L2/L3 当前数据 + 最终 prompt 片段。"""
+    from db.base import session_scope  # noqa: E402
+    with session_scope() as db:
+        wm = _orch().build_working_memory(
+            db,
+            session_id=session_id,
+            user_id=user_id,
+            current_query=query,
+        )
+    return MemoryLayersResponse(
+        session_id=session_id,
+        user_id=user_id,
+        l1_count=wm.l1_count,
+        l2_count=wm.l2_count,
+        l3_count=wm.l3_count,
+        l1_turns=[t.__dict__ for t in wm.l1_turns],
+        l2_summaries=[s.__dict__ for s in wm.l2_summaries],
+        l3_memories=[m.__dict__ for m in wm.l3_memories],
+        prompt_fragment=wm.prompt_fragment,
+    )
+
+
+@app.get("/api/memory/summaries", response_model=SessionSummariesResponse)
+def memory_list_summaries(
+    session_id: str,
+    user_id: str,
+    limit: int = 50,
+) -> SessionSummariesResponse:
+    """列出某会话的全部滚动摘要。"""
+    from db.base import session_scope  # noqa: E402
+    with session_scope() as db:
+        items = _orch().summary_store.list_by_session(
+            db, session_id, limit=max(1, min(limit, 500)), desc=False,
+        )
+    return SessionSummariesResponse(
+        session_id=session_id,
+        user_id=user_id,
+        total=len(items),
+        items=[s.__dict__ for s in items],
+    )
 
 
 @app.get("/api/memory", response_model=list[MemoryItemResponse])

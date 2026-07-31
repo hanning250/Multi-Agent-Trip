@@ -1,50 +1,36 @@
-# LangChain core
-numpy==1.26.4
-scipy==1.12.0
-langchain==0.3.7
-langchain-core==0.3.18
-langchain-community==0.3.7
-langchain-openai==0.2.8
-
-# Vector database
-langchain-chroma==0.1.4
-chromadb==0.5.15
-langchain-text-splitters==0.3.2
-
-# Agent orchestration
-langgraph==0.2.50
+# LangChain / LangGraph
+langchain==1.3.14
+langchain-core==1.5.1
+langchain-openai==1.4.1
+langgraph==1.2.9
 
 # Backend API
 fastapi==0.139.2
 uvicorn==0.51.0
 pydantic==2.13.4
 
-# Document processing
+# Config
 pyyaml==6.0.2
-PyMuPDF==1.24.10
+python-dotenv==1.2.2
 
 # OpenAI-compatible API
-openai==1.54.4
+openai==2.45.0
 httpx==0.27.2
 
 # External API calls (weather & train)
 requests==2.34.2
 
-# Hybrid Recall + Rerank（混合检索与重排）
-# rank-bm25：BM25 关键词倒排打分算法（工业界经典实现，Python 版）
-# jieba     ：中文分词器，BM25 对中文做倒排前需要先分词；对旅行场景的地名/景点名识别友好
-rank-bm25==0.2.2
-jieba==0.42.1
-
-# 环境变量加载（.env 文件 → os.environ）
-# 让用户按 .env 复制出 .env 填好密钥后即可生效，无需手动 export
-python-dotenv==1.2.2
-
-# MySQL 驱动
+# MySQL
 mysql-connector-python==9.0.0
-
-# SQLAlchemy ORM 2.x
 sqlalchemy==2.0.35
-
-# Alembic 数据库迁移
 alembic==1.13.2
+
+# Redis（分层记忆 + Checkpoint 持久化）
+redis==5.0.8
+
+# Amap MCP (itinerary) + local weather/train MCP servers
+langchain-mcp-adapters==0.3.1
+mcp>=1.9,<2
+
+# Tests
+pytest>=8.0.0

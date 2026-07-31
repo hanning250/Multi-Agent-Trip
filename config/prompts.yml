@@ -1,2 +1,5 @@
-main_prompt_path : prompts/main_prompt.txt
-rag_summarize_prompt_path : prompts/rag_summarize.txt
+header_prompt_path: prompts/header.txt
+preference_prompt_path: prompts/preference.txt
+traffic_weather_prompt_path: prompts/traffic_weather.txt
+itinerary_prompt_path: prompts/itinerary.txt
+writer_prompt_path: prompts/writer.txt

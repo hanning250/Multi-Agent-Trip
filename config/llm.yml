@@ -1,0 +1,36 @@
+# Agent 多角色 LLM 配置（DashScope / 通义千问）
+# context_window：模型上下文总长（tokens），按百炼文档填写，供预算/压缩告警用，不强制截断。
+#
+# 注：当前账号经 OpenAI 兼容模式调用 qwen-max 会返回 choices=null（仅有顶层 text），
+# LangChain ChatOpenAI 无法解析。Header/偏好/成稿/摘要暂统一用 qwen-plus。
+defaults:
+  max_output_tokens: 4096
+  temperature: 0.7
+  streaming: false
+
+models:
+  header:
+    model_name: "qwen-plus"
+    context_window: 1000000
+    temperature: 0.3
+  preference:
+    model_name: "qwen-plus"
+    context_window: 1000000
+    temperature: 0.3
+  traffic_weather:
+    model_name: "qwen-plus-2025-07-28"
+    context_window: 1000000
+    temperature: 0.2
+  itinerary:
+    model_name: "qwen-plus-2025-07-28"
+    context_window: 1000000
+    temperature: 0.3
+  writer:
+    model_name: "qwen-plus"
+    context_window: 1000000
+    temperature: 0.7
+  summary:
+    model_name: "qwen-plus"
+    context_window: 1000000
+    max_output_tokens: 500
+    temperature: 0.3

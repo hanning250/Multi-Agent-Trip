@@ -36,7 +36,11 @@ export function ChatInput({ disabled, onSubmit }: ChatInputProps) {
         value={value}
         disabled={disabled}
         rows={1}
-        placeholder="输入您想去的目的地，如：推荐云南大理旅游攻略..."
+        placeholder={
+          disabled
+            ? '专家协作中，请稍候…'
+            : '输入目的地或问题，如：杭州明天天气怎么样'
+        }
         onChange={(event) => setValue(event.target.value)}
         onKeyDown={(event) => {
           if (event.key === 'Enter' && !event.shiftKey) {

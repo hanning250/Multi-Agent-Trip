@@ -1,11 +1,14 @@
-"""配置校验模块。"""
+"""配置校验模块。
+
+当前校验维度：LLM（主聊天模型）、天气工具、火车票工具、MySQL 数据库。
+"""
 
 from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
 
-from utils.config_handler import rag_conf
+from utils.config_handler import llm_conf
 
 
 _QWEATHER_PLACEHOLDER_API_KEY = "YOUR_QWEATHER_API_KEY"
@@ -102,34 +105,39 @@ def _looks_like_placeholder(value: str, placeholder: str) -> bool:
     return False
 
 
+_LLM_ROLES = ("header", "preference", "traffic_weather", "itinerary", "writer")
+
+
 def _check_llm(result: ConfigValidationResult) -> None:
     """校验 LLM 聊天模型配置。"""
     category = "LLM"
 
-    api_key = os.getenv("OPENAI_API_KEY", "").strip()
-    if not api_key or _looks_like_placeholder(api_key, "YOUR_OPENAI_API_KEY_HERE"):
+    api_key = os.getenv("DASHSCOPE_API_KEY", "").strip()
+    if not api_key or _looks_like_placeholder(api_key, "YOUR_DASHSCOPE_API_KEY_HERE"):
         result.add_error(
             category,
-            "OPENAI_API_KEY",
-            "环境变量未设置或仍为占位符。请在项目根目录复制 .env 为 .env，填入从 https://api.kkrich.ltd 获取的 API Key。",
+            "DASHSCOPE_API_KEY",
+            "环境变量未设置或仍为占位符。请在 .env 中配置 DASHSCOPE_API_KEY。",
         )
 
-    base_url = os.getenv("OPENAI_BASE_URL", "").strip()
-    if not base_url or _looks_like_placeholder(base_url, "YOUR_OPENAI_BASE_URL_HERE"):
+    base_url = os.getenv("DASHSCOPE_BASE_URL", "").strip()
+    if not base_url or _looks_like_placeholder(base_url, "YOUR_DASHSCOPE_BASE_URL_HERE"):
         result.add_error(
             category,
-            "OPENAI_BASE_URL",
-            "环境变量未设置或仍为占位符。请在 .env 中配置 OPENAI_BASE_URL。",
+            "DASHSCOPE_BASE_URL",
+            "环境变量未设置或仍为占位符。请在 .env 中配置 DASHSCOPE_BASE_URL。",
         )
 
-    llm_cfg = rag_conf.get("llm") or {}
-    model_name = llm_cfg.get("model_name") or rag_conf.get("chat_model_name")
-    if not model_name or not str(model_name).strip():
-        result.add_error(
-            category,
-            "llm.model_name",
-            "config/rag.yml 中未配置 llm.model_name（或旧字段 chat_model_name）。请填入模型名，例如 gpt-5.5。",
-        )
+    models_cfg = (llm_conf or {}).get("models") or {}
+    for role in _LLM_ROLES:
+        role_cfg = models_cfg.get(role) or {}
+        model_name = role_cfg.get("model_name")
+        if not model_name or not str(model_name).strip():
+            result.add_warning(
+                category,
+                f"models.{role}.model_name",
+                f"config/llm.yml 中未配置 models.{role}.model_name。",
+            )
 
 
 def _check_weather(result: ConfigValidationResult) -> None:
@@ -226,89 +234,6 @@ def _check_database(result: ConfigValidationResult) -> None:
         )
 
 
-def _check_rag(result: ConfigValidationResult) -> None:
-    """校验 RAG 相关配置（可降级）。"""
-    category = "RAG"
-
-    dashscope_key = os.getenv("DASHSCOPE_API_KEY", "").strip()
-    if not dashscope_key or _looks_like_placeholder(dashscope_key, "YOUR_DASHSCOPE_API_KEY_HERE"):
-        result.add_warning(
-            category,
-            "DASHSCOPE_API_KEY",
-            "阿里云 DashScope API Key 未设置。RAG 知识库检索和 Rerank 功能不可用（纯对话仍可用）。请到 https://dashscope.console.aliyun.com/ 创建 API-KEY 并填入 .env。",
-        )
-
-    dashscope_base_url = os.getenv("DASHSCOPE_BASE_URL", "").strip()
-    if not dashscope_base_url or _looks_like_placeholder(dashscope_base_url, "YOUR_DASHSCOPE_BASE_URL_HERE"):
-        result.add_warning(
-            category,
-            "DASHSCOPE_BASE_URL",
-            "阿里云 DashScope 兼容模式 Base URL 未设置。RAG 向量嵌入调用可能不可用。请在 .env 中配置 DASHSCOPE_BASE_URL。",
-        )
-
-    embed_model = rag_conf.get("embedding_model_name")
-    if not embed_model or not str(embed_model).strip():
-        result.add_warning(
-            category,
-            "embedding_model_name",
-            "config/rag.yml 中 embedding_model_name 为空。即使后续配置好了 DashScope Key，RAG 检索也因缺嵌入模型名无法工作。",
-        )
-
-    retrieval_cfg = rag_conf.get("retrieval") or {}
-    rerank_cfg = rag_conf.get("rerank") or {}
-
-    rerank_enabled = bool(rerank_cfg.get("enabled", True))
-    if not rerank_enabled:
-        result.add_warning(
-            category,
-            "rerank.enabled",
-            "当前未启用 Rerank（rerank.enabled=false），双路召回候选不会做相关性精排，检索质量可能下降。建议保持启用。",
-        )
-    else:
-        rerank_model = rerank_cfg.get("model")
-        if not rerank_model or not str(rerank_model).strip():
-            result.add_warning(
-                category,
-                "rerank.model",
-                "Rerank 已启用但 rerank.model 为空。Rerank 调用会在 fail_open=true 时自动回退到 RRF 顺序。建议填 qwen3-rerank。",
-            )
-
-        api_key_env_name = str(rerank_cfg.get("api_key_env") or "DASHSCOPE_API_KEY")
-        if not os.getenv(api_key_env_name, "").strip():
-            result.add_warning(
-                category,
-                f"rerank.api_key_env({api_key_env_name})",
-                f"Rerank 的 api_key_env 指向环境变量 {api_key_env_name}，但该变量未设置。Rerank 将在 fail_open=true 时回退到 RRF 顺序。",
-            )
-
-        provider = str(rerank_cfg.get("provider", "api")).lower()
-        endpoint_env_name = "DASHSCOPE_RERANK_ENDPOINT" if provider == "dashscope" else "COMPATIBLE_RERANK_ENDPOINT"
-        if not os.getenv(endpoint_env_name, "").strip():
-            result.add_warning(
-                category,
-                endpoint_env_name,
-                f"当前 rerank.provider={provider}，但环境变量 {endpoint_env_name} 未设置。Rerank 将在 fail_open=true 时回退到 RRF 顺序。",
-            )
-
-        rerank_top_k = rerank_cfg.get("top_k")
-        fusion_top_k = retrieval_cfg.get("fusion_top_k")
-        if isinstance(rerank_top_k, int) and isinstance(fusion_top_k, int) and rerank_top_k < fusion_top_k:
-            result.add_warning(
-                category,
-                "rerank.top_k < retrieval.fusion_top_k",
-                f"Rerank 送排数 {rerank_top_k} 小于融合候选数 {fusion_top_k}，部分候选会在 Rerank 前被截断，浪费召回预算。建议 rerank.top_k >= fusion_top_k。",
-            )
-
-    final_top_k = retrieval_cfg.get("final_top_k")
-    rag_top_k = rag_conf.get("rag", {}).get("top_k")
-    if isinstance(final_top_k, int) and isinstance(rag_top_k, int) and final_top_k != rag_top_k:
-        result.add_warning(
-            category,
-            "final_top_k vs rag.top_k",
-            f"retrieval.final_top_k({final_top_k}) 与 rag.top_k({rag_top_k}) 不一致，实际生效的是前者。建议两个值保持相同以避免困惑。",
-        )
-
-
 def validate_all_configs() -> ConfigValidationResult:
     """执行全部配置校验，返回汇总结果。"""
     result = ConfigValidationResult()
@@ -316,7 +241,6 @@ def validate_all_configs() -> ConfigValidationResult:
     _check_weather(result)
     _check_train(result)
     _check_database(result)
-    _check_rag(result)
     return result
 
 

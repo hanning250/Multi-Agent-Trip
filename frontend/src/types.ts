@@ -1,7 +1,9 @@
 export type ChatRole = 'user' | 'assistant';
-export type ChatStatus = 'idle' | 'connecting' | 'streaming' | 'error';
+export type ChatStatus = 'idle' | 'connecting' | 'streaming' | 'awaiting_user' | 'error';
 
 export type ToolStatus = 'running' | 'done' | 'error';
+
+export type PlanStepStatus = 'pending' | 'running' | 'done' | 'skipped' | 'failed';
 
 export type CapabilityItem = {
   id: string;
@@ -46,6 +48,14 @@ export type ToolStatusItem = {
   summary?: string;
 };
 
+export type AgentPlanStep = {
+  id: string;
+  goal: string;
+  assignee: string;
+  status: PlanStepStatus;
+  summary?: string;
+};
+
 export type ChatMessage = {
   id: string;
   role: ChatRole;
@@ -53,4 +63,7 @@ export type ChatMessage = {
   created_at: string;
   explain?: ExplainState;
   tool_statuses?: ToolStatusItem[];
+  plan_steps?: AgentPlanStep[];
+  current_assignee?: string;
+  ask_user_question?: string;
 };

@@ -1,3 +1,4 @@
+import { AgentProgress } from './AgentProgress';
 import { ExplainPanel } from './ExplainPanel';
 import type { ChatMessage, UsedMemoryItem } from '../types';
 
@@ -29,17 +30,29 @@ export function MessageBubble({
   onPauseMemory,
   onEditMemory,
 }: MessageBubbleProps) {
+  const showAskUser = Boolean(message.ask_user_question);
+
   return (
     <article className={`message message--${message.role}`}>
       <div className="message__meta">
         <span>{message.role === 'user' ? '您' : '旅游助手'}</span>
         <span className="message__time">{formatTime(message.created_at)}</span>
       </div>
-      <div className="message__content">{message.content}</div>
+      {message.role === 'assistant' && (
+        <AgentProgress steps={message.plan_steps} currentAssignee={message.current_assignee} />
+      )}
+      {showAskUser && (
+        <div className="ask-user-banner">
+          <strong>需要您补充</strong>
+          <span>{message.ask_user_question}</span>
+        </div>
+      )}
+      {message.content ? <div className="message__content">{message.content}</div> : null}
       {message.role === 'assistant' && (
         <ExplainPanel
           explain={message.explain}
           toolStatuses={message.tool_statuses}
+          planSteps={message.plan_steps}
           onIgnoreMemoryOnce={(memoryId) => onIgnoreMemoryOnce(message.id, memoryId)}
           onPauseMemory={(memoryId) => onPauseMemory(message.id, memoryId)}
           onEditMemory={(memory) => onEditMemory(message.id, memory)}

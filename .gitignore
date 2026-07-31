@@ -46,8 +46,6 @@ logs/
 # =========================
 # Runtime generated data
 # =========================
-chroma_db/
-vector_store/
 data/conversations/
 *.sqlite
 *.sqlite3
@@ -73,6 +71,11 @@ output/
 *.swp
 *.swo
 *~
+
+# =========================
+# AI agent working notes
+# =========================
+.superpowers/
 
 # =========================
 # OS junk

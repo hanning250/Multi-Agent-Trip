@@ -1,15 +1,17 @@
-"""模型工厂模块。"""
+"""模型工厂模块。
+
+按角色从 config/llm.yml 读取模型配置，基于 ChatOpenAI 构造（兼容 DashScope 等 OpenAI 接口）。
+"""
+
+import logging
 import os
-from abc import ABC, abstractmethod
 from typing import Optional
 
-from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
-from langchain_openai import ChatOpenAI, OpenAIEmbeddings
-from utils.config_handler import rag_conf
+from langchain_openai import ChatOpenAI
+from utils.config_handler import llm_conf
 
-OPENAI_BASE_URL_ENV = "OPENAI_BASE_URL"
-DASHSCOPE_BASE_URL_ENV = "DASHSCOPE_BASE_URL"
+logger = logging.getLogger(__name__)
 
 
 def _env_value(name: str) -> Optional[str]:
@@ -17,50 +19,65 @@ def _env_value(name: str) -> Optional[str]:
     return value or None
 
 
-class BaseModelFactory(ABC):
-    """模型工厂抽象基类。"""
-
-    @abstractmethod
-    def generator(self) -> Optional[Embeddings | BaseChatModel]:
-        """创建并返回一个模型实例。"""
-        pass
-
-
-class ChatModelFactory(BaseModelFactory):
-    """聊天模型工厂类。"""
-
-    def generator(self) -> Optional[Embeddings | BaseChatModel]:
-        """创建并返回一个 ChatOpenAI 聊天模型实例。"""
-        llm_config = rag_conf.get("llm", {})
-        model_name = llm_config.get("model_name") or rag_conf.get("chat_model_name")
-
-        chat_kwargs = {
-            "model": model_name,
-            "api_key": os.environ.get("OPENAI_API_KEY"),
-            "base_url": _env_value(OPENAI_BASE_URL_ENV),
-            "streaming": True,
-            "max_retries": 3,
-        }
-
-        max_output_tokens = llm_config.get("max_output_tokens")
-        if max_output_tokens is not None and max_output_tokens > 0:
-            chat_kwargs["max_tokens"] = max_output_tokens
-
-        return ChatOpenAI(**chat_kwargs)
+def _mask_key(raw: Optional[str]) -> str:
+    """把 API key 打码（只展示前 4 后 4 位），便于日志自查。"""
+    if not raw:
+        return "<EMPTY>"
+    if len(raw) <= 8:
+        return "<*" + "*" * max(0, len(raw) - 2) + ">"
+    return f"{raw[:4]}***{raw[-4:]}"
 
 
-class EmbeddingsFactory(BaseModelFactory):
-    """向量嵌入模型工厂类。"""
-
-    def generator(self) -> Optional[Embeddings | BaseChatModel]:
-        """创建并返回一个 OpenAIEmbeddings 向量嵌入模型实例。"""
-        return OpenAIEmbeddings(
-            model=rag_conf["embedding_model_name"],
-            api_key=os.environ.get("DASHSCOPE_API_KEY"),
-            base_url=_env_value(DASHSCOPE_BASE_URL_ENV),
-            check_embedding_ctx_length=False,
-        )
+def get_model_config(role: str) -> dict:
+    """返回某角色合并 defaults 后的配置字典（含 model_name / context_window 等）。"""
+    roles = (llm_conf or {}).get("models") or {}
+    defaults = (llm_conf or {}).get("defaults") or {}
+    return {**defaults, **(roles.get(role) or {})}
 
 
-chat_model = ChatModelFactory().generator()
-embed_model = EmbeddingsFactory().generator()
+def get_context_window(role: str) -> int:
+    """读取角色模型的上下文窗口（tokens）；未配置时返回 32768。"""
+    cfg = get_model_config(role)
+    raw = cfg.get("context_window")
+    try:
+        value = int(raw)
+        return value if value > 0 else 32768
+    except (TypeError, ValueError):
+        return 32768
+
+
+def get_chat_model(role: str, *, streaming: bool | None = None) -> BaseChatModel:
+    """Build a chat model for ``role``.
+
+    Default ``streaming=False``: experts use ``.invoke()``; DashScope +
+    ``streaming=True`` often yields ``No generations found in stream``.
+    Pass ``streaming=True`` only for true token-stream call sites.
+    """
+    cfg = get_model_config(role)
+    model_name = (cfg.get("model_name") or "").strip()
+    if not model_name:
+        raise ValueError(f"llm.yml missing models.{role}.model_name")
+    api_key = _env_value("DASHSCOPE_API_KEY") or _env_value("OPENAI_API_KEY")
+    base_url = _env_value("DASHSCOPE_BASE_URL") or _env_value("OPENAI_BASE_URL")
+    use_streaming = bool(cfg.get("streaming", False)) if streaming is None else streaming
+    kwargs = {
+        "model": model_name,
+        "api_key": api_key,
+        "base_url": base_url,
+        "streaming": use_streaming,
+        "max_retries": 3,
+    }
+    if cfg.get("max_output_tokens"):
+        kwargs["max_tokens"] = int(cfg["max_output_tokens"])
+    if cfg.get("temperature") is not None:
+        kwargs["temperature"] = float(cfg["temperature"])
+    logger.info(
+        "[model.factory] role=%s model=%s context_window=%s",
+        role,
+        model_name,
+        get_context_window(role),
+    )
+    return ChatOpenAI(**kwargs)
+
+
+chat_model = get_chat_model("header")

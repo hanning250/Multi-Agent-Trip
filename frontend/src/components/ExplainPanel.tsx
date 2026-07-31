@@ -1,8 +1,9 @@
-import type { ExplainState, ToolStatusItem, UsedMemoryItem } from '../types';
+import type { AgentPlanStep, ExplainState, ToolStatusItem, UsedMemoryItem } from '../types';
 
 type ExplainPanelProps = {
   explain?: ExplainState;
   toolStatuses?: ToolStatusItem[];
+  planSteps?: AgentPlanStep[];
   onIgnoreMemoryOnce: (memoryId: string) => void;
   onPauseMemory: (memoryId: string) => void;
   onEditMemory: (memory: UsedMemoryItem) => void;
@@ -26,6 +27,7 @@ const hasExplainContent = (explain?: ExplainState) =>
 export function ExplainPanel({
   explain,
   toolStatuses = [],
+  planSteps = [],
   onIgnoreMemoryOnce,
   onPauseMemory,
   onEditMemory,
@@ -33,9 +35,11 @@ export function ExplainPanel({
   if (!hasExplainContent(explain) && toolStatuses.length === 0) return null;
 
   const hasRunningTool = toolStatuses.some((item) => item.status === 'running');
+  const hasRunningAgent = planSteps.some((step) => step.status === 'running');
+  const shouldOpen = hasRunningTool || hasRunningAgent;
 
   return (
-    <details className="explain-panel" open={hasRunningTool}>
+    <details className="explain-panel" open={shouldOpen}>
       <summary>
         <span>本次依据与过程</span>
         <small>可展开查看，默认不打扰</small>

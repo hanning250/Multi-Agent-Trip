@@ -1,6 +1,5 @@
 from __future__ import with_statement
 
-import os
 from logging.config import fileConfig
 from pathlib import Path
 
@@ -10,12 +9,12 @@ try:
     _project_root = Path(__file__).resolve().parents[1]
     _env_path = _project_root / ".env"
     if _env_path.exists():
-        load_dotenv(dotenv_path=_env_path, override=False)
+        load_dotenv(dotenv_path=_env_path, override=True)
 except ImportError:
     pass
 
 from alembic import context
-from sqlalchemy import engine_from_config, pool
+from sqlalchemy import create_engine, pool
 
 from db.base import Base, _build_database_url
 import db.models  # noqa: F401  确保 ORM 模型注册到 Base.metadata
@@ -28,7 +27,7 @@ target_metadata = Base.metadata
 
 
 def run_migrations_offline():
-    url = str(_build_database_url())
+    url = _build_database_url()
     context.configure(
         url=url,
         target_metadata=target_metadata,
@@ -41,11 +40,9 @@ def run_migrations_offline():
 
 
 def run_migrations_online():
-    configuration = config.get_section(config.config_ini_section)
-    configuration["sqlalchemy.url"] = str(_build_database_url())
-    connectable = engine_from_config(
-        configuration,
-        prefix="sqlalchemy.",
+    # Use URL object directly — str(URL) + engine_from_config can mangle passwords.
+    connectable = create_engine(
+        _build_database_url(),
         poolclass=pool.NullPool,
     )
 
